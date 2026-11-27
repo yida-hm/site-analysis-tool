@@ -32,6 +32,11 @@ def source_sentence(appr, profiles, extra=(), notes=()):
         if c not in credits:
             credits.append(c)
     credits += [c for c in extra if c and c not in credits]
+    if appr.surveys(kind="mastermap") and any(p == "study" for p in profiles):
+        from ..surveys import MASTERMAP_CREDIT
+        mm = MASTERMAP_CREDIT.format(year=appr.surveys(kind="mastermap")[0]["imported"][:4])
+        if mm not in credits:
+            credits.append(mm)
     s = appr.require_site()
     origin = "drawn in the Site Analysis Tool" if s.source == "drawn" else f"imported from {s.source}"
     out = f"Source: {'; '.join(credits)}. Site boundary {origin}."

@@ -58,13 +58,35 @@
       <label class="button">Import…<input id="wind-file" type="file" accept=".csv,.txt" hidden></label>
     </div>
     <div class="data-row">
+      <div><b>Ground levels</b><div id="terrain-info" class="muted"></div></div>
+      <label class="button">Import…<input id="terrain-file" type="file" accept=".asc,.txt" hidden></label>
+    </div>
+    <div class="data-row survey-import">
+      <div><b>Surveys and MasterMap</b><div class="muted">DXF, DWG or MasterMap GML. Drawings on a local grid are placed with two points.</div>
+        <div class="row"><select id="sv-kind"></select><input id="sv-consultant" placeholder="Surveyor (remembers layers)"></div></div>
+      <label class="button">Import…<input id="sv-file" type="file" accept=".dxf,.dwg,.gml,.xml" hidden></label>
+    </div>
+    <ul id="sv-list" class="items"></ul>
+    <div class="data-row">
       <div><b>Building heights</b><div id="heights-info" class="muted">Check and set heights on the map.</div></div>
       <button id="heights-toggle">Show</button>
     </div>
   </section>
 
+  <section id="s-notes" class="step">
+    <h2><span>6</span>Annotations</h2>
+    <p class="muted">Your judgement on the plan: Constraints, Opportunities, Desire Lines, Key Views and notes. They appear on the Constraints &amp; Opportunities Plan.</p>
+    <div id="ann-tools" class="tools"></div>
+    <div class="row">
+      <select id="ann-theme"></select>
+      <select id="ann-meaning"><option value="constraint">Constraint</option><option value="opportunity">Opportunity</option></select>
+    </div>
+    <input id="ann-text" placeholder="Note or label (optional)">
+    <ul id="ann-list" class="items"></ul>
+  </section>
+
   <section id="s-diagrams" class="step">
-    <h2><span>6</span>Diagrams</h2>
+    <h2><span>7</span>Diagrams</h2>
     <label>Diagram<select id="d-kind"></select></label>
     <label>Frame<select id="d-frame"></select></label>
     <div id="d-options"></div>
@@ -73,6 +95,15 @@
       <button id="d-export" class="primary">Export</button>
     </div>
     <div id="d-info" class="muted"></div>
+  </section>
+
+  <section id="s-anim" class="step">
+    <h2><span>8</span>Animations</h2>
+    <p class="muted">Videos at 1920 × 1080 for presentations. Each takes a few minutes.</p>
+    <label>Animation<select id="a-kind"></select></label>
+    <div id="a-options"></div>
+    <button id="a-make" class="primary">Make video</button>
+    <div id="a-info" class="muted"></div>
   </section>
 
   <div id="toast" role="status" aria-live="polite"></div>

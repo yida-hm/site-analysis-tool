@@ -53,4 +53,17 @@ main { position: relative; }
 .popup-h label { margin: 6px 0; }
 .popup-h input { width: 90px; display: inline-block; margin: 0 6px 0 0; }
 .popup-h .row button { padding: 4px 10px; font-size: 12px; }
+.items { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 12.5px; }
+.items li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.items li .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.items li span.grow { flex: 1; }
+.items li button { padding: 2px 8px; font-size: 12px; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.tools button { padding: 5px 9px; font-size: 12px; }
+.survey-import .row select, .survey-import .row input { margin-top: 6px; font-size: 12px; padding: 5px 6px; }
+#s-notes .row select { margin-top: 0; }
+#ann-text { margin: 6px 0; }
+table.layers { border-collapse: collapse; font-size: 12.5px; background: #fff; }
+table.layers td, table.layers th { padding: 4px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+#preview-body.align svg { cursor: crosshair; max-width: 100%; max-height: 100%; }
 #preview-notes { flex: 1; margin: 0 16px; color: #B3261E; font-size: 12px; }

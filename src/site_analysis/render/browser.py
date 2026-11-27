@@ -141,11 +141,12 @@ class Browser:
 
     def show_svg(self, svg):
         """Replace the page with one SVG filling the viewport, and wait until fonts are ready."""
-        self.evaluate("document.body.style.margin='0';document.body.style.background='#fff';"
+        # Wrapped in a function: top-level const declarations would clash on the second frame
+        self.evaluate("(()=>{document.body.style.margin='0';document.body.style.background='#fff';"
                       f"document.body.innerHTML={json.dumps(svg)};"
                       "const s=document.querySelector('svg');"
                       f"s.setAttribute('width','{self.width}px');s.setAttribute('height','{self.height}px');"
-                      "document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>r(1))))")
+                      "return document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>r(1))))})()")
 
     def screenshot(self):
         data = self.call("Page.captureScreenshot", format="png",

@@ -8,6 +8,9 @@ let drawing = null;   // array of [lon, lat] while drawing
 let fittedFor = null; // site we last zoomed to
 let poller = null;
 let heightsShown = false;
+let animPoller = null;
+let annTool = null;   // the Annotation tool being drawn with, or null
+let align = null;     // { pending, local: [], world: [] } during two-point alignment
 
 // ------------------------------------------------------------------ server calls
 async function api(path, opts = {}) {
@@ -62,6 +65,14 @@ function initMap() {
     map.on("click", "buildings-fill", (e) => { if (!drawing) editHeight(e); });
     map.on("mouseenter", "buildings-fill", () => { if (!drawing) map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", "buildings-fill", () => { if (!drawing) map.getCanvas().style.cursor = ""; });
+    map.addSource("annotations", { type: "geojson", data: EMPTY });
+    map.addLayer({ id: "ann-fill", type: "fill", source: "annotations", filter: ["==", "$type", "Polygon"],
+      paint: { "fill-color": ["get", "hue"], "fill-opacity": ["case", ["==", ["get", "meaning"], "constraint"], 0.28, 0.16] } });
+    map.addLayer({ id: "ann-line", type: "line", source: "annotations",
+      paint: { "line-color": ["get", "hue"], "line-width": 2.2,
+               "line-dasharray": ["case", ["==", ["get", "tool"], "desire"], ["literal", [2, 1]], ["literal", [1, 0]]] } });
+    map.addLayer({ id: "ann-pt", type: "circle", source: "annotations", filter: ["==", "$type", "Point"],
+      paint: { "circle-radius": 5, "circle-color": ["get", "hue"], "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } });
     map.addLayer({ id: "study-line", type: "line", source: "study",
       paint: { "line-color": "#6B6B66", "line-width": 1.2, "line-dasharray": [3, 2] } });
     map.addLayer({ id: "site-fill", type: "fill", source: "site", paint: { "fill-color": SITE_RED, "fill-opacity": 0.12 } });
@@ -73,9 +84,12 @@ function initMap() {
     render();
   });
   map.on("click", (e) => {
+    if (align && align.local.length === 2) return alignMapClick(e);
     if (!drawing) return;
     drawing.push([e.lngLat.lng, e.lngLat.lat]);
     showDraft();
+    // Tools that finish on their own: one point (Label, Marker) or two (Key View)
+    if (annTool && (["label", "marker"].includes(annTool) || (annTool === "keyview" && drawing.length === 2))) finishDrawing();
   });
   map.on("dblclick", (e) => {
     if (!drawing) return;
@@ -122,24 +136,42 @@ function showDraft() {
   map.getSource("draft").setData({ type: "FeatureCollection", features: [...line, ...pts] });
 }
 
-function startDrawing() {
+function startDrawing(tool = null) {
+  annTool = tool;
   drawing = [];
   map.doubleClickZoom.disable();
   map.getCanvas().style.cursor = "crosshair";
   $("draw-hint").hidden = false;
-  $("site-draw").classList.add("active");
+  $("draw-hint").textContent = !tool ? "Click to add corners · Double-click to finish · Esc to cancel"
+    : tool === "zone" ? "Click round the Zone · Double-click to finish · Esc to cancel"
+    : ["arrow", "desire"].includes(tool) ? "Click along the line, ending at the arrowhead · Double-click to finish"
+    : tool === "keyview" ? "Click where you stand, then the direction you look"
+    : "Click where it goes";
+  (tool ? document.querySelector(`#ann-tools [data-tool="${tool}"]`) : $("site-draw")).classList.add("active");
 }
 function stopDrawing() {
   drawing = null;
   map.doubleClickZoom.enable();
   map.getCanvas().style.cursor = "";
   $("draw-hint").hidden = true;
-  $("site-draw").classList.remove("active");
+  for (const b of document.querySelectorAll("#site-draw, #ann-tools button")) b.classList.remove("active");
+  annTool = null;
   map.getSource("draft").setData(EMPTY);
 }
 async function finishDrawing() {
   // a double-click also fires two clicks: drop the duplicate last vertex
   const pts = drawing.filter((c, i) => i === 0 || c[0] !== drawing[i - 1][0] || c[1] !== drawing[i - 1][1]);
+  if (annTool) {
+    const tool = annTool;
+    const need = { zone: 3, arrow: 2, desire: 2, keyview: 2, label: 1, marker: 1 }[tool];
+    if (pts.length < need) return toast(`Needs at least ${need} points.`, true);
+    stopDrawing();
+    return run(async () => {
+      state = await post("/api/annotation/add", { tool, coordinates: tool === "zone" ? [...pts, pts[0]] : pts,
+        theme: $("ann-theme").value, meaning: $("ann-meaning").value, text: $("ann-text").value });
+      $("ann-text").value = ""; render(); toast(`${state.annotation_tools[tool]} added.`);
+    });
+  }
   if (pts.length < 3) return toast("A Site needs at least three corners.", true);
   stopDrawing();
   await run(async () => { state = await post("/api/site/draw", { coordinates: [...pts, pts[0]] }); render(); toast("Site saved."); });
@@ -169,6 +201,33 @@ function render() {
   $("s-context").classList.toggle("disabled", !hasSite);
   $("s-diagrams").classList.toggle("disabled", !hasContext);
   $("s-data").classList.toggle("disabled", !hasContext);
+  $("s-anim").classList.toggle("disabled", !hasContext);
+  $("s-notes").classList.toggle("disabled", !hasSite);
+  setOptions($("sv-kind"), Object.keys(state.survey_kinds), (k) => state.survey_kinds[k]);
+  $("sv-list").innerHTML = (a && a.surveys || []).map((s) => `<li><span class="grow">${s.name}<br><span class="muted">${state.survey_kinds[s.kind]}${s.consultant ? " · " + s.consultant : ""}${s.aligned ? " · aligned" : ""}</span></span>
+    <button data-layers="${s.id}">Layers</button><button data-remove-survey="${s.id}" title="Remove">×</button></li>`).join("");
+  if (!$("ann-tools").children.length) {
+    $("ann-tools").innerHTML = Object.entries(state.annotation_tools).map(([k, v]) => `<button data-tool="${k}">${v}</button>`).join("");
+    setOptions($("ann-theme"), state.themes.map((t) => t.key), (k) => state.themes.find((t) => t.key === k).name);
+    $("ann-theme").value = "ped";
+  }
+  const anns = a ? a.annotations.features : [];
+  $("ann-list").innerHTML = anns.map((f) => `<li><span class="sw" style="background:${f.properties.hue}"></span>
+    <span class="grow">${f.properties.label}${f.properties.meaning ? " · " + f.properties.meaning : ""}${f.properties.text ? " · " + f.properties.text : ""}</span>
+    <button data-remove-ann="${f.properties.id}" title="Remove">×</button></li>`).join("");
+  if (map && map.getSource("annotations")) map.getSource("annotations").setData(a ? a.annotations : EMPTY);
+  const ds = (a && a.datasets) || {};
+  const t = ds["terrain-import"] || ds["terrain"];
+  $("terrain-info").textContent = ds["terrain-import"] ? `Imported from ${ds["terrain-import"].original}, ${ds["terrain-import"].cell} m grid`
+    : ds["terrain"] ? `Terrain Tiles, ${ds["terrain"].cell} m grid, approximate (±5 m). Import LiDAR or OS Terrain 50 (.asc) for better.`
+    : "None yet. Fetched with the context, or import a .asc grid.";
+  const aspecs = Object.fromEntries(state.animations.map((s) => [s.kind, s]));
+  setOptions($("a-kind"), state.animations.map((s) => s.kind), (v) => aspecs[v].label);
+  renderOptionsInto($("a-options"), aspecs[$("a-kind").value]);
+  const an = state.anim;
+  $("a-make").disabled = an.running;
+  $("a-info").textContent = an.running ? `${an.message}…` : an.error ? an.error : an.message;
+  $("a-info").style.color = an.error && !an.running ? SITE_RED : "";
   const w = a && a.datasets && a.datasets.wind;
   $("wind-info").textContent = w ? `${w.station || w.original}${w.period ? ", " + w.period : ""} · ${w.readings.toLocaleString("en-GB")} readings`
     : "None yet. A Met Office MIDAS Open hourly file, or a CSV with direction and speed columns.";
@@ -218,8 +277,8 @@ function pollJob() {
 }
 
 // Each Diagram declares its own options (scale, date, time...): draw a select for each, keeping choices
-function renderOptions(spec) {
-  const box = $("d-options");
+function renderOptions(spec) { renderOptionsInto($("d-options"), spec); }
+function renderOptionsInto(box, spec) {
   if (!spec) { box.innerHTML = ""; return; }
   if (box.dataset.kind !== spec.kind) {
     box.dataset.kind = spec.kind;
@@ -228,6 +287,77 @@ function renderOptions(spec) {
       o.choices.map((c) => `<option value="${c.value}"${c.value === o.default ? " selected" : ""}>${c.label}</option>`).join("") +
       `</select></label>`).join("");
   }
+}
+
+function pollAnim() {
+  clearInterval(animPoller);
+  animPoller = setInterval(async () => {
+    await refresh();
+    if (!state.anim.running) {
+      clearInterval(animPoller);
+      if (state.anim.error) toast(state.anim.error, true, 9000); else toast(state.anim.message, false, 7000);
+    }
+  }, 2000);
+}
+
+// ------------------------------------------------------------------ two-point alignment
+function startAlign(res) {
+  align = { pending: res.pending, local: [], world: [], name: res.name };
+  $("preview-title").textContent = `Align ${res.name}`;
+  $("preview-notes").textContent = "Click point A on the drawing (it snaps to the nearest corner).";
+  $("preview-body").className = "align";
+  $("preview-body").innerHTML = res.svg;
+  $("preview").hidden = false;
+  const svg = $("preview-body").querySelector("svg");
+  svg.addEventListener("click", (e) => {
+    if (!align || align.local.length >= 2) return;
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    align.local.push([p.x, -p.y]);
+    const vb = svg.viewBox.baseVal;
+    const r = Math.max(vb.width, vb.height) / 120;
+    svg.insertAdjacentHTML("beforeend", `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="#E3241B"/>` +
+      `<text x="${p.x + r * 1.5}" y="${p.y - r}" font-size="${r * 3}" fill="#E3241B">${align.local.length === 1 ? "A" : "B"}</text>`);
+    if (align.local.length === 1) $("preview-notes").textContent = "Now click point B, far from A.";
+    else {
+      $("preview").hidden = true;
+      $("draw-hint").hidden = false;
+      $("draw-hint").textContent = "Click point A on the map";
+    }
+  });
+}
+function alignMapClick(e) {
+  align.world.push([e.lngLat.lng, e.lngLat.lat]);
+  if (align.world.length === 1) { $("draw-hint").textContent = "Now click point B on the map"; return; }
+  $("draw-hint").hidden = true;
+  const a = align;
+  align = null;
+  $("preview-body").className = "";
+  run(async () => {
+    const res = await post("/api/align", { pending: a.pending, local: a.local, world: a.world });
+    state = res; fittedFor = null; render();
+    toast(`${a.name} placed: scale ${res.aligned.scale}, turned ${res.aligned.turn}°.`, false, 8000);
+  });
+}
+
+// ------------------------------------------------------------------ survey layers
+async function editLayers(id) {
+  const s = await api("/api/survey?id=" + encodeURIComponent(id));
+  const opts = (sel) => s.targets.map(([v, l]) => `<option value="${v}"${v === sel ? " selected" : ""}>${l}</option>`).join("");
+  $("preview-title").textContent = `Layers in ${s.name}`;
+  $("preview-notes").textContent = s.consultant ? `Remembered for ${s.consultant}.` : "Add the surveyor's name on import to remember these.";
+  $("preview-body").className = "";
+  $("preview-body").innerHTML = `<div><table class="layers"><tr><th>CAD layer</th><th>Items</th><th>Shown as</th></tr>` +
+    Object.entries(s.layers).map(([l, n]) => `<tr><td>${l}</td><td>${n}</td><td><select data-layer="${l.replace(/"/g, "&quot;")}">${opts(s.mapping[l])}</select></td></tr>`).join("") +
+    `</table><p><button id="layers-save" class="primary">Save</button></p></div>`;
+  $("preview").hidden = false;
+  $("layers-save").onclick = () => run(async () => {
+    const mapping = {};
+    for (const sel of document.querySelectorAll("#preview-body select[data-layer]")) mapping[sel.dataset.layer] = sel.value;
+    state = await post("/api/survey/mapping", { id, mapping });
+    $("preview").hidden = true; render(); toast("Layers saved.");
+  });
 }
 
 function diagramQuery() {
@@ -248,13 +378,18 @@ function wire() {
     state = await post("/api/appraisal", { action: "open", folder: $("appr-folder").value.trim() }); render(); toast("Appraisal opened.");
   });
   $("site-draw").onclick = () => (drawing ? stopDrawing() : startDrawing());
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawing) stopDrawing(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (drawing) stopDrawing();
+    if (align) { align = null; $("draw-hint").hidden = true; $("preview").hidden = true; toast("Alignment cancelled."); }
+  });
   $("site-file").onchange = (e) => run(async () => {
     const file = e.target.files[0];
     if (!file) return;
-    state = await api("/api/site/import", { method: "POST", headers: { "X-Filename": file.name, "Content-Type": "application/octet-stream" }, body: await file.arrayBuffer() });
+    const res = await api("/api/site/import", { method: "POST", headers: { "X-Filename": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" }, body: await file.arrayBuffer() });
     e.target.value = "";
-    render(); toast(`Site imported from ${file.name}.`);
+    if (res.needs_alignment) return startAlign(res);
+    state = res; render(); toast(`Site imported from ${file.name}.`);
   });
   $("wind-file").onchange = (e) => run(async () => {
     const file = e.target.files[0];
@@ -264,6 +399,51 @@ function wire() {
     render(); toast(`Wind data imported from ${file.name}.`);
   });
   $("heights-toggle").onclick = () => showHeights(!heightsShown);
+  $("terrain-file").onchange = (e) => run(async () => {
+    const file = e.target.files[0];
+    if (!file) return;
+    toast("Reading the grid…");
+    state = await api("/api/terrain/import", { method: "POST", headers: { "X-Filename": file.name, "Content-Type": "text/plain" }, body: await file.arrayBuffer() });
+    e.target.value = "";
+    render(); toast(`Ground levels imported from ${file.name}.`);
+  });
+  $("a-kind").onchange = render;
+  $("ann-tools").onclick = (e) => {
+    const tool = e.target.dataset.tool;
+    if (!tool) return;
+    if (drawing) stopDrawing();
+    const t = $("ann-theme").value;
+    if (["zone", "arrow"].includes(tool) && !t) return toast("Choose a Theme first.", true);
+    startDrawing(tool);
+  };
+  const toggleMeaning = () => ($("ann-meaning").style.visibility = "visible");
+  toggleMeaning();
+  $("ann-list").onclick = (e) => {
+    const id = e.target.dataset.removeAnn;
+    if (id) run(async () => { state = await post("/api/annotation/remove", { id }); render(); });
+  };
+  $("sv-list").onclick = (e) => {
+    if (e.target.dataset.removeSurvey) {
+      const id = e.target.dataset.removeSurvey;
+      if (confirm("Remove this survey from the Appraisal?")) run(async () => { state = await post("/api/survey/remove", { id }); render(); });
+    } else if (e.target.dataset.layers) run(() => editLayers(e.target.dataset.layers));
+  };
+  $("sv-file").onchange = (e) => run(async () => {
+    const file = e.target.files[0];
+    if (!file) return;
+    toast("Reading the drawing…");
+    const res = await api("/api/survey/import", { method: "POST", body: await file.arrayBuffer(),
+      headers: { "X-Filename": encodeURIComponent(file.name), "X-Kind": $("sv-kind").value,
+                 "X-Consultant": encodeURIComponent($("sv-consultant").value), "Content-Type": "application/octet-stream" } });
+    e.target.value = "";
+    if (res.needs_alignment) return startAlign(res);
+    state = res; render(); toast(`${file.name} placed in British National Grid. Check its layers.`);
+  });
+  $("a-make").onclick = () => run(async () => {
+    const q = { kind: $("a-kind").value };
+    for (const sel of document.querySelectorAll("#a-options select")) q[sel.dataset.opt] = sel.value;
+    state = await post("/api/animate", q); render(); pollAnim();
+  });
   $("study").oninput = () => ($("study-out").textContent = `${$("study").value} m`);
   $("study").onchange = () => run(async () => { state = await post("/api/study", { distance: Number($("study").value) }); render(); });
   $("ctx-refresh").onclick = () => run(async () => {
@@ -280,7 +460,7 @@ function wire() {
     $("preview-notes").textContent = (res.notes || []).join(" ");
     $("preview").hidden = false;
   });
-  $("preview-close").onclick = () => ($("preview").hidden = true);
+  $("preview-close").onclick = () => { $("preview").hidden = true; if (align && align.local.length < 2) align = null; };
   $("d-export").onclick = () => run(async () => {
     $("d-export").disabled = true;
     try {
@@ -294,4 +474,4 @@ function wire() {
 
 wire();
 initMap();
-run(async () => { await refresh(); if (state.job.running) pollJob(); });
+run(async () => { await refresh(); if (state.job.running) pollJob(); if (state.anim.running) pollAnim(); });

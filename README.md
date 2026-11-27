@@ -30,8 +30,10 @@ Your browser opens at http://127.0.0.1:8765. Then work through the steps in the 
 2. **Site:** draw the red line on the map, or import it as DXF (in British National Grid), KML or GeoJSON.
 3. **Study Area:** set how far around the Site the analysis reaches.
 4. **Context:** fetch OpenStreetMap data and NaPTAN stops. They're kept as dated snapshots inside the Appraisal.
-5. **Data:** optional imports (wind), and building heights to check.
-6. **Diagrams:** pick a Diagram and its options, preview, then export at any Frame. Each export writes an SVG, a PDF and a PNG to the Appraisal's `exports` folder.
+5. **Data:** optional imports (wind, ground levels, Surveys and MasterMap), and building heights to check.
+6. **Annotations:** draw Zones (Constraint or Opportunity), Arrows, Desire Lines, Key Views, Labels and Markers.
+7. **Diagrams:** pick a Diagram and its options, preview, then export at any Frame. Each export writes an SVG, a PDF and a PNG to the Appraisal's `exports` folder.
+8. **Animations:** make a video. It's saved in `exports` too.
 
 ## Diagrams
 
@@ -46,12 +48,31 @@ Your browser opens at http://127.0.0.1:8765. Then work through the steps in the 
 | Sun and shadow: standard frames | 21 March, June and December at 09:00, 12:00 and 15:00 on one sheet | as above |
 | Sun hours | Hours of direct sun across the Site and 120 m round it, with the BRE 2-hour line | as above |
 | Prevailing wind | Arrows weighted by frequency, the annual rose and the four seasons | Imported wind data |
+| Topography | Hillshade, contours, the Site's highest and lowest levels and its fall | Ground levels |
+| 3D massing | The site model: ground (optionally exaggerated) cut square, every building at its height | Ground levels, building heights |
+| 3D perspective | The same model in perspective from any of eight directions | as above |
+| Exploded axonometric | Ground, landscape and water, movement and buildings drawn apart, tied by the red line | as above |
+| Constraints | Constraint Zones, Survey utilities and tree root areas, and ground steeper than 1 in 12 | Annotations, Surveys, ground levels |
+| Constraints & Opportunities | The synthesis plan: Annotations, the sun path and the prevailing wind, within three Themes | Annotations, NOAA, wind |
+| Surveys | Imported Survey drawings, each CAD layer shown as its Theme | Surveys |
+
+**Animations** (MP4, 1920 × 1080): the shadows of a day, an orbit of the massing model, and the Themes arriving on the plan in turn.
+
+Ground levels are fetched with the context from open Terrain Tiles (approximate, about ±5 m). For real levels, import a LiDAR or OS Terrain 50 grid (.asc, British National Grid) in the Data step.
 
 Building heights come from OpenStreetMap where it has them; the rest are Estimated by building type, flagged in the preview and the Source Line. Click a building on the map (Data step, Building heights) to set its real height.
 
 Wind data is imported in the Data step: a Met Office MIDAS Open hourly weather observation file (free CEDA account, Open Government Licence), or any CSV with direction and speed columns.
 
 The SVG's top-level groups (Base_map, Site, Labels, Key, Scale_bar and so on) open as named layers in Illustrator.
+
+## Surveys and MasterMap
+
+Import Topographic, Tree and Utility Surveys as DXF, or DWG if the free ODA File Converter is installed. OS MasterMap comes in as GML, DXF or DWG; its buildings replace OpenStreetMap's wherever it covers.
+
+A drawing in British National Grid is placed as it is. A drawing on a local grid, or in millimetres, is placed with two points: click two corners on the drawing, then the same two places on the map. The scale snaps to true (1, or 1:1000 for millimetres).
+
+Each CAD layer is shown as a Theme, as base drawing, or hidden. The tool suggests a Theme from the layer's name, and remembers your choices for each surveyor. A Topographic Survey's spot levels replace the ground levels inside the Site.
 
 ## An Appraisal on disk
 
@@ -62,7 +83,9 @@ The SVG's top-level groups (Base_map, Site, Labels, Key, Scale_bar and so on) op
   snapshots/location-<date>.json
   snapshots/movement-<date>.json   streets, paths and bus, rail and cycle routes
   snapshots/naptan-<date>.csv      NaPTAN stops around the Site
-  exports/                      SVG, PDF and PNG for each exported Diagram
+  snapshots/terrain-<date>.npz     ground levels (fetched or imported)
+  surveys/<id>.geojson          each Survey placed in British National Grid, with its original file
+  exports/                      SVG, PDF and PNG for each Diagram, MP4 for each Animation
 ```
 
 ## Accuracy

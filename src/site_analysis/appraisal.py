@@ -8,16 +8,29 @@ Context is a dated snapshot, so a Diagram exported at Stage 1 re-exports identic
 Refreshing it is a deliberate act (refresh_context).
 """
 import json
+import re
+import uuid
 from datetime import date
 from pathlib import Path
 
+import numpy as np
+import shapely
 from shapely.geometry import box, mapping, shape
 
-from . import context, frames, geo, heights, isochrones, transport, wind
+from . import context, frames, geo, heights, isochrones, surveys, terrain, transport, wind
 from .site import Site
 
 LOCATION_FETCH_FRAME = (320, 186)  # widest Frame, so any Location Frame is covered
 MOVEMENT_REACH_M = max(isochrones.BANDS) * isochrones.WALK_M_PER_MIN + 200  # the longest walk, plus air
+
+
+ANNOTATION_TOOLS = {"zone": "Zone", "arrow": "Arrow", "desire": "Desire Line", "keyview": "Key View",
+                    "label": "Label", "marker": "Marker"}
+
+
+def heights_targets():
+    from .style import THEMES
+    return [k for k in THEMES if k != "site"]
 
 
 class NotReady(RuntimeError):
@@ -38,6 +51,8 @@ class Appraisal:
         self._layers = {}
         self._cache = {}  # derived results (Isochrones, parsed datasets), rebuilt on demand
         self.data.setdefault("datasets", {})
+        self.data.setdefault("surveys", [])
+        self.data.setdefault("annotations", [])
 
     # ------------------------------------------------------------ lifecycle
     @classmethod
@@ -170,8 +185,144 @@ class Appraisal:
     def layers(self, profile):
         if profile not in self._layers:
             parse = context.parse_movement if profile == "movement" else context.parse
-            self._layers[profile] = parse(self.snapshot(profile).raw)
+            L = parse(self.snapshot(profile).raw)
+            if profile == "study":
+                self._merge_mastermap(L)
+            self._layers[profile] = L
         return self._layers[profile]
+
+    def _merge_mastermap(self, L):
+        """Where OS MasterMap was imported, its buildings replace OpenStreetMap's (they're surveyed, OSM's are
+        traced), keeping the OSM tags of the building each overlaps most, so known heights carry across."""
+        for rec in self.surveys(kind="mastermap"):
+            fc = self.survey_features(rec["id"])
+            build_layers = {l for l, t in rec["mapping"].items() if t != "hide"
+                            and re.search(r"build|glasshouse", l, re.I)}
+            mm = [shape(f["geometry"]) for f in fc["features"]
+                  if f["properties"]["layer"] in build_layers and f["geometry"]["type"] in ("Polygon", "MultiPolygon")]
+            mm = [g if g.is_valid else g.buffer(0) for g in mm]
+            mm = [g for g in mm if not g.is_empty and g.area > 1]
+            if not mm:
+                continue
+            extent = box(*shapely.total_bounds(np.array(mm, dtype=object)))
+            keep = [i for i, b in enumerate(L.buildings) if not extent.contains(b.representative_point())]
+            tree = shapely.STRtree(np.array(L.buildings, dtype=object)) if L.buildings else None
+            tags = []
+            for k, g in enumerate(mm):
+                best, best_a = None, 0.0
+                if tree is not None:
+                    for i in tree.query(g, predicate="intersects"):
+                        a = g.intersection(L.buildings[i]).area
+                        if a > best_a:
+                            best, best_a = i, a
+                t = dict(L.building_tags[best]) if best is not None and best_a > 0.3 * g.area else {"building": "yes"}
+                t["_id"] = t.get("_id") or f"mm{k}"
+                t["_source"] = "mastermap"
+                tags.append(t)
+            L.buildings = [L.buildings[i] for i in keep] + mm
+            L.building_tags = [L.building_tags[i] for i in keep] + tags
+
+    # ------------------------------------------------------------ surveys and MasterMap
+    def surveys(self, kind=None):
+        return [s for s in self.data["surveys"] if kind is None or s["kind"] == kind]
+
+    def survey(self, sid):
+        for s in self.data["surveys"]:
+            if s["id"] == sid:
+                return s
+        raise ValueError("That survey isn't in this Appraisal.")
+
+    def add_survey(self, drawing, params, kind, consultant, filename, original):
+        """Place a drawing in BNG with the given transform and keep it, with its layer mapping."""
+        if kind not in surveys.KINDS:
+            raise ValueError(f"Unknown survey type: {kind}")
+        stem = re.sub(r"[^A-Za-z0-9]+", "-", Path(filename).stem).strip("-").lower() or "survey"
+        sid = f"{stem}-{uuid.uuid4().hex[:6]}"
+        fc = surveys.place(drawing, params)
+        folder = self.folder / "surveys"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{sid}.geojson").write_text(json.dumps(fc, separators=(",", ":")), encoding="utf-8")
+        (folder / f"{sid}{Path(filename).suffix.lower()}").write_bytes(original)
+        layers = drawing.layers
+        rec = {"id": sid, "name": filename, "kind": kind, "consultant": consultant or "", "layers": layers,
+               "mapping": surveys.mapping_for(layers, consultant, kind), "transform": params,
+               "aligned": params != surveys.IDENTITY, "imported": date.today().isoformat()}
+        self.data["surveys"].append(rec)
+        self._cache.clear()
+        self._layers.pop("study", None)
+        self.save()
+        return rec
+
+    def set_survey_mapping(self, sid, mapping_):
+        rec = self.survey(sid)
+        allowed = set(surveys.TARGETS) | set(heights_targets())
+        bad = [v for v in mapping_.values() if v not in allowed]
+        if bad:
+            raise ValueError(f"Unknown layer target: {bad[0]}")
+        rec["mapping"].update({k: v for k, v in mapping_.items() if k in rec["layers"]})
+        surveys.save_mapping(rec["consultant"], {k: v for k, v in mapping_.items() if k in rec["layers"]})
+        self._cache.clear()
+        self._layers.pop("study", None)
+        self.save()
+
+    def remove_survey(self, sid):
+        rec = self.survey(sid)
+        self.data["surveys"].remove(rec)
+        for p in (self.folder / "surveys").glob(f"{sid}.*"):
+            p.unlink(missing_ok=True)
+        self._cache.clear()
+        self._layers.pop("study", None)
+        self.save()
+
+    def survey_features(self, sid):
+        return self.cached(("survey", sid), lambda: json.loads(
+            (self.folder / "surveys" / f"{sid}.geojson").read_text(encoding="utf-8")))
+
+    # ------------------------------------------------------------ annotations
+    def annotations(self):
+        return self.data["annotations"]
+
+    def add_annotation(self, tool, coords_wgs84, theme=None, meaning=None, text=""):
+        from shapely.geometry import LineString, Point, Polygon
+        if tool not in ANNOTATION_TOOLS:
+            raise ValueError(f"Unknown Annotation tool: {tool}")
+        pts = [geo.to_bng(lon, lat) for lon, lat in coords_wgs84]
+        need = {"zone": 3, "arrow": 2, "desire": 2, "keyview": 2, "label": 1, "marker": 1}[tool]
+        if len(pts) < need:
+            raise ValueError(f"A {ANNOTATION_TOOLS[tool]} needs at least {need} point{'s' if need > 1 else ''}.")
+        if tool == "zone":
+            g = Polygon(pts)
+            g = g if g.is_valid else g.buffer(0)
+            if meaning not in ("constraint", "opportunity"):
+                raise ValueError("A Zone is either a Constraint or an Opportunity.")
+        elif tool in ("arrow", "desire", "keyview"):
+            g = LineString(pts[:2] if tool == "keyview" else pts)
+        else:
+            g = Point(pts[0])
+        # The House Style: Key Views, Labels and Markers are architect's judgement, so Ink; the rest take a Theme
+        from .style import THEMES
+        if tool in ("keyview", "label", "marker"):
+            theme = "ink"
+        elif tool == "desire":
+            theme = theme if theme in THEMES and theme != "site" else "ped"
+        elif theme not in THEMES or theme == "site":
+            if tool == "arrow" and theme == "ink":
+                pass
+            else:
+                raise ValueError("Choose the Theme this belongs to. Red is kept for the Site.")
+        ann = {"id": uuid.uuid4().hex[:8], "tool": tool, "theme": theme,
+               "meaning": meaning if tool == "zone" else None, "text": (text or "").strip()[:80],
+               "geometry": mapping(g)}
+        self.data["annotations"].append(ann)
+        self.save()
+        return ann
+
+    def remove_annotation(self, aid):
+        before = len(self.data["annotations"])
+        self.data["annotations"] = [a for a in self.data["annotations"] if a["id"] != aid]
+        if len(self.data["annotations"]) == before:
+            raise ValueError("That Annotation isn't in this Appraisal.")
+        self.save()
 
     def movement(self):
         return self.layers("movement")
@@ -236,6 +387,57 @@ class Appraisal:
             return wind.parse(self.dataset_path("wind").read_text(encoding="utf-8"), meta.get("original", ""))
         return self.cached("wind", make)
 
+    # ------------------------------------------------------------ ground levels
+    def terrain(self):
+        """The best ground levels held: an imported grid (LiDAR, OS Terrain 50) before the fetched tiles."""
+        def make():
+            for name in ("terrain-import", "terrain"):
+                meta = self.dataset(name)
+                path = self.dataset_path(name)
+                if meta and path and path.exists():
+                    return terrain.DEM.from_bytes(path.read_bytes(), meta.get("source", name), meta.get("credit", ""),
+                                                  meta.get("note", ""))
+            raise NotReady("No ground levels yet. Refresh context to fetch them, or import a LiDAR or OS Terrain 50 "
+                           "grid (.asc) in the Data step.")
+
+        def with_survey():
+            dem = make()
+            # A Topographic Survey's spot levels win inside the Site (v1 scope: Survey, then LiDAR, then OS)
+            for rec in self.surveys(kind="topographic"):
+                pts = surveys.levels(self.survey_features(rec["id"]))
+                site = self.require_site().boundary
+                if len(pts) >= 3:
+                    inside = pts[shapely.contains_xy(site.buffer(20), pts[:, 0], pts[:, 1])]
+                    if len(inside) >= 3:
+                        dem = surveys.surveyed_dem(dem, inside, site.buffer(5))
+                        dem.credit = f"{dem.credit}; levels inside the Site from {rec['name']}"
+            return dem
+        return self.cached("terrain", with_survey)
+
+    def import_terrain(self, content, filename):
+        text = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else content
+        dem = terrain.read_asc(text, source="import", credit=f"Ground levels imported from {filename}")
+        keep = self.require_site().boundary.buffer(MOVEMENT_REACH_M).envelope.bounds
+        try:
+            dem = dem.clip(keep)  # only what the Diagrams can use, so the Appraisal stays small
+        except terrain.TerrainProblem:
+            raise terrain.TerrainProblem("That grid doesn't cover the Site.") from None
+        self.store_dataset("terrain-import", f"terrain-{Path(filename).stem}.npz", dem.to_bytes(),
+                           source="import", credit=dem.credit, note="", original=filename,
+                           cell=dem.cell, keep_on_new_site=True)
+        return dem
+
+    def refresh_terrain(self, extent):
+        """Open Terrain Tiles over the extent. Not fatal: Diagrams that need levels will say so."""
+        self.data["datasets"].pop("terrain", None)
+        try:
+            dem = terrain.fetch_tiles(extent.bounds)
+        except terrain.TerrainProblem:
+            return
+        self.store_dataset("terrain", f"terrain-{date.today().isoformat()}.npz", dem.to_bytes(),
+                           source="tiles", credit=terrain.TILES_CREDIT, note=terrain.TILES_NOTE,
+                           retrieved=date.today().isoformat(), cell=dem.cell)
+
     def covers(self, profile, bounds):
         extent = self.data["snapshots"].get(profile, {}).get("extent")
         return profile in self.data["snapshots"] and (not extent or box(*extent).buffer(1).contains(bounds))
@@ -282,6 +484,8 @@ class Appraisal:
             self.store_snapshot(profile, raw, raw.pop("_endpoint", ""), extent=extent)
         progress("Fetching NaPTAN bus and rail stops")
         self.refresh_naptan(extents["movement"])
+        progress("Fetching ground levels")
+        self.refresh_terrain(extents["study"])
         self.save()
 
     def refresh_naptan(self, extent):

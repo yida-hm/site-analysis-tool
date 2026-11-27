@@ -1,7 +1,7 @@
 """Every Diagram the tool makes, with the options the app offers for each."""
 from dataclasses import dataclass, field
 
-from . import climate, figure_ground, location, movement
+from . import climate, figure_ground, location, movement, synthesis, three_d, topography
 from .plan import Option
 
 
@@ -48,6 +48,13 @@ SPECS = [
     _theme(climate.ShadowSet, "Sheet"),
     _theme(climate.SunHours),
     _theme(climate.WindRose, "Sheet"),
+    _theme(topography.Topography),
+    _theme(synthesis.Constraints),
+    _theme(synthesis.ConstraintsOpportunities),
+    _theme(synthesis.Survey, "Survey"),  # needs an imported Survey, so not part of the every-Diagram checks
+    _theme(three_d.Massing, "3D"),
+    _theme(three_d.Perspective, "3D"),
+    _theme(three_d.Exploded, "3D"),
 ]
 BY_KIND = {s.kind: s for s in SPECS}
 BUILDERS = {s.kind: s.build for s in SPECS}
@@ -65,4 +72,4 @@ def stem(kind, frame, scale, opts):
     spec = BY_KIND[kind]
     o = spec.resolve(opts)
     extra = [str(o[opt.name]).replace(":", "").replace(" ", "") for opt in spec.options if opt.name != "scale"]
-    return "-".join([kind, frame.replace(":", "x"), f"1to{scale}"] + extra)
+    return "-".join([kind, frame.replace(":", "x")] + ([f"1to{scale}"] if scale else []) + extra)

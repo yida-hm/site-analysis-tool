@@ -52,9 +52,21 @@ def appr(tmp_path):
     a.store_snapshot("movement", moving, endpoint="fixture")
     a.store_dataset("naptan", "naptan-2026-11-27.csv", naptan_csv(moving), retrieved="2026-11-27",
                     areas=["670"], credit="NaPTAN, Department for Transport (OGL)")
+    add_ground(a)
     a.jurisdiction = "Scotland"
     a.save()
     return a
+
+
+def add_ground(a):
+    """Made-up ground levels rising 3 m per 100 m to the east, over 1 km round the Site."""
+    import numpy as np
+    from site_analysis import terrain
+    c = SITE.centroid
+    y, x = np.mgrid[0:200, 0:200] * 5.0
+    dem = terrain.DEM(c.x - 500, c.y - 500, 5.0, 20 + 0.03 * x, "import", "Test levels (made up)", "")
+    a.store_dataset("terrain-import", "terrain-test.npz", dem.to_bytes(), source="import", credit=dem.credit,
+                    original="test.asc", cell=5.0)
 
 
 def wind_csv(years=2, seed=7):

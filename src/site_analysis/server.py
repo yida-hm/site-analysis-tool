@@ -9,13 +9,16 @@ import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+import uuid
+from urllib.parse import parse_qs, unquote, urlparse
 
-from shapely.geometry import mapping
+from shapely.affinity import affine_transform
+from shapely.geometry import mapping, shape
 
 import numpy as np
 
-from . import __version__, appraisal, context, export, geo, heights, site, wind
+from . import __version__, animate, appraisal, context, export, geo, heights, site, surveys, terrain, wind
+from .style import THEMES
 from . import diagrams
 from .diagrams import SPECS
 from .frames import FRAMES, LOCATION_SCALES
@@ -24,7 +27,8 @@ UI = Path(__file__).parent / "ui"
 HOST, PORT = "127.0.0.1", 8765
 ALLOWED_ORIGINS = {f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"}
 USER_FACING = (appraisal.NotReady, appraisal.AppraisalExists, site.ImportProblem, context.FetchProblem,
-               export.ExportProblem, wind.WindProblem, FileNotFoundError, ValueError)
+               export.ExportProblem, wind.WindProblem, terrain.TerrainProblem, animate.AnimationProblem,
+               FileNotFoundError, ValueError)
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 
@@ -32,6 +36,8 @@ CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; c
 class State:
     appr = None
     job = {"running": False, "message": "", "error": None}
+    anim = {"running": False, "message": "", "error": None, "file": None}
+    pending = {}  # drawings waiting for two-point alignment: id -> dict
     lock = threading.Lock()
 
 
@@ -42,13 +48,15 @@ def _wgs84(geom):
 def summary():
     a = State.appr
     out = {"version": __version__, "frames": list(FRAMES), "diagrams": [s.kind for s in SPECS],
-           "diagram_specs": [s.describe() for s in SPECS],
+           "diagram_specs": [s.describe() for s in SPECS], "animations": animate.describe(), "anim": State.anim,
            "location_scales": list(LOCATION_SCALES), "job": State.job, "appraisal": None,
-           "default_folder": str(Path.home() / "Documents" / "Site Appraisals")}
+           "default_folder": str(Path.home() / "Documents" / "Site Appraisals"),
+           "themes": [{"key": k, "name": t.name, "hue": t.hue} for k, t in THEMES.items() if k != "site"],
+           "survey_kinds": surveys.KINDS, "annotation_tools": appraisal.ANNOTATION_TOOLS}
     if a is None:
         return out
     s = a.site
-    exports = sorted(p.name for p in a.exports_dir.glob("*") if p.suffix in (".pdf", ".svg", ".png"))
+    exports = sorted(p.name for p in a.exports_dir.glob("*") if p.suffix in (".pdf", ".svg", ".png", ".mp4"))
     out["appraisal"] = {
         "name": a.name, "folder": str(a.folder), "jurisdiction": a.jurisdiction,
         "study_distance": a.study_distance, "snapshots": a.data["snapshots"], "exports": exports,
@@ -56,8 +64,23 @@ def summary():
         "site_area_m2": round(s.boundary.area) if s else None,
         "study_area": _wgs84(a.study_area) if s else None,
         "datasets": a.data.get("datasets", {}),
+        "surveys": [{k: r[k] for k in ("id", "name", "kind", "consultant", "aligned")} | {"layers": len(r["layers"])}
+                    for r in a.surveys()],
+        "annotations": _annotations_wgs84(a),
     }
     return out
+
+
+def _annotations_wgs84(a):
+    feats = []
+    for ann in a.annotations():
+        g = geo.geom_from_bng(shape(ann["geometry"]))
+        hue = THEMES[ann["theme"]].hue if ann["theme"] in THEMES else "#1A1A1A"
+        feats.append({"type": "Feature", "geometry": mapping(g),
+                      "properties": {"id": ann["id"], "tool": ann["tool"], "theme": ann["theme"], "hue": hue,
+                                     "meaning": ann["meaning"] or "", "text": ann["text"],
+                                     "label": appraisal.ANNOTATION_TOOLS[ann["tool"]]}})
+    return {"type": "FeatureCollection", "features": feats}
 
 
 def _refresh():
@@ -68,6 +91,17 @@ def _refresh():
         State.job.update(running=False, message="Context fetched", error=None)
     except Exception as exc:  # surfaced to the user through /api/state
         State.job.update(running=False, message="", error=str(exc))
+
+
+def _animate(kind, opts):
+    def progress(msg):
+        State.anim["message"] = msg
+    try:
+        path = animate.make(State.appr, kind, progress=progress, **opts)
+        State.anim.update(running=False, message=f"Saved {path.name}", error=None, file=str(path))
+    except Exception as exc:  # surfaced to the user through /api/state
+        traceback.print_exc()
+        State.anim.update(running=False, message="", error=str(exc))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -120,15 +154,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._run(lambda: self._diagram(parse_qs(url.query)))
         if url.path == "/api/buildings":
             return self._run(self._buildings)
+        if url.path == "/api/survey":
+            return self._run(lambda: self._survey_get(parse_qs(url.query).get("id", [""])[0]))
         self._send(404, {"error": "Not found"})
 
     def do_POST(self):
         if not self._guard():
+            self._body()  # read what was sent first, or Windows may reset the connection before the 403 arrives
             return self._send(403, {"error": "Forbidden"})
         routes = {"/api/appraisal": self._appraisal, "/api/site/draw": self._draw, "/api/site/import": self._import,
                   "/api/study": self._study, "/api/context/refresh": self._context, "/api/export": self._export,
                   "/api/open-exports": self._open_exports, "/api/wind/import": self._wind,
-                  "/api/buildings/height": self._height}
+                  "/api/buildings/height": self._height, "/api/terrain/import": self._terrain,
+                  "/api/animate": self._animation, "/api/survey/import": self._survey_import,
+                  "/api/align": self._align, "/api/survey/mapping": self._survey_mapping,
+                  "/api/survey/remove": self._survey_remove, "/api/annotation/add": self._annotation_add,
+                  "/api/annotation/remove": self._annotation_remove}
         fn = routes.get(urlparse(self.path).path)
         if fn is None:
             return self._send(404, {"error": "Not found"})
@@ -164,9 +205,88 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, summary())
 
     def _import(self):
-        name = os.path.basename(self.headers.get("X-Filename", "boundary"))
-        poly = site.load_boundary(self._body(), name)
-        self._need().set_site(poly, source=name)
+        name = os.path.basename(unquote(self.headers.get("X-Filename", "boundary")))
+        a = self._need()
+        try:
+            poly = site.load_boundary(self._body(), name)
+        except site.NeedsAlignment as exc:  # a red line on a local grid: place it with two points
+            drawing = surveys.Drawing(name, [surveys.Item("Red line", exc.polygon, "area")])
+            return self._send(200, self._pend(drawing, purpose="site", filename=name))
+        a.set_site(poly, source=name)
+        self._send(200, summary())
+
+    # -------------------------------------------------------- surveys and alignment
+    def _pend(self, drawing, purpose, filename, kind="", consultant="", original=b""):
+        pid = uuid.uuid4().hex[:10]
+        State.pending[pid] = {"drawing": drawing, "purpose": purpose, "filename": filename, "kind": kind,
+                              "consultant": consultant, "original": original}
+        return {"needs_alignment": True, "pending": pid, "name": filename, "units": drawing.units,
+                "svg": surveys.preview_svg(drawing)}
+
+    def _survey_import(self):
+        a = self._need()
+        a.require_site()
+        name = os.path.basename(unquote(self.headers.get("X-Filename", "survey.dxf")))
+        kind = self.headers.get("X-Kind", "topographic")
+        consultant = unquote(self.headers.get("X-Consultant", "")).strip()
+        body = self._body()
+        drawing = surveys.read(body, name)
+        if drawing.in_bng():
+            a.add_survey(drawing, surveys.IDENTITY, kind, consultant, name, body)
+            return self._send(200, summary())
+        self._send(200, self._pend(drawing, "survey", name, kind, consultant, body))
+
+    def _align(self):
+        a = self._need()
+        req = self._json()
+        p = State.pending.get(req.get("pending", ""))
+        if p is None:
+            raise ValueError("That drawing is no longer waiting to be aligned. Import it again.")
+        local, world = req.get("local") or [], req.get("world") or []
+        if len(local) != 2 or len(world) != 2:
+            raise ValueError("Pick two points on the drawing and the same two points on the map.")
+        d = p["drawing"]
+        minx, miny, maxx, maxy = d.bounds()
+        tol = max(maxx - minx, maxy - miny) * 0.01
+        local = [surveys.snap_to_vertex(d, float(x), float(y), tol) for x, y in local]
+        world = [geo.to_bng(float(lon), float(lat)) for lon, lat in world]
+        params = surveys.two_point(local, world)
+        if p["purpose"] == "site":
+            poly = site._validated(affine_transform(d.items[0].geom, params))
+            a.set_site(poly, source=f"{p['filename']} (aligned with two points)")
+        else:
+            a.add_survey(d, params, p["kind"], p["consultant"], p["filename"], p["original"])
+        State.pending.pop(req["pending"], None)
+        import math
+        out = summary()
+        out["aligned"] = {"scale": round(math.hypot(params[0], params[2]), 6),
+                          "turn": round(math.degrees(math.atan2(params[2], params[0])), 2)}
+        self._send(200, out)
+
+    def _survey_get(self, sid):
+        rec = self._need().survey(sid)
+        targets = [["base", "Base drawing (grey)"], ["hide", "Hide"]] + \
+                  [[k, t.name] for k, t in THEMES.items() if k != "site"]
+        self._send(200, {"id": rec["id"], "name": rec["name"], "consultant": rec["consultant"],
+                         "layers": rec["layers"], "mapping": rec["mapping"], "targets": targets})
+
+    def _survey_mapping(self):
+        req = self._json()
+        self._need().set_survey_mapping(req.get("id", ""), req.get("mapping") or {})
+        self._send(200, summary())
+
+    def _survey_remove(self):
+        self._need().remove_survey(self._json().get("id", ""))
+        self._send(200, summary())
+
+    def _annotation_add(self):
+        req = self._json()
+        self._need().add_annotation(req.get("tool", ""), req.get("coordinates") or [], req.get("theme"),
+                                    req.get("meaning"), req.get("text", ""))
+        self._send(200, summary())
+
+    def _annotation_remove(self):
+        self._need().remove_annotation(self._json().get("id", ""))
         self._send(200, summary())
 
     def _study(self):
@@ -204,6 +324,25 @@ class Handler(BaseHTTPRequestHandler):
         name = os.path.basename(self.headers.get("X-Filename", "wind.csv"))
         self._need().import_wind(self._body(), name)
         self._send(200, summary())
+
+    def _terrain(self):
+        name = os.path.basename(self.headers.get("X-Filename", "levels.asc"))
+        self._need().import_terrain(self._body(), name)
+        self._send(200, summary())
+
+    def _animation(self):
+        a = self._need()
+        a.require_site()
+        req = self._json()
+        kind = req.pop("kind", "")
+        if kind not in animate.KINDS:
+            raise ValueError(f"Unknown Animation: {kind}")
+        with State.lock:
+            if State.anim["running"]:
+                raise appraisal.NotReady("A video is already being made.")
+            State.anim.update(running=True, message="Starting", error=None, file=None)
+        threading.Thread(target=_animate, args=(kind, req), daemon=True).start()
+        self._send(202, summary())
 
     def _buildings(self):
         """Study Area buildings as WGS84 GeoJSON with their heights, for checking and overriding on the map."""
