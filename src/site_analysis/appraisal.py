@@ -13,10 +13,11 @@ from pathlib import Path
 
 from shapely.geometry import box, mapping, shape
 
-from . import context, frames, geo
+from . import context, frames, geo, isochrones, transport
 from .site import Site
 
 LOCATION_FETCH_FRAME = (320, 186)  # widest Frame, so any Location Frame is covered
+MOVEMENT_REACH_M = max(isochrones.BANDS) * isochrones.WALK_M_PER_MIN + 200  # the longest walk, plus air
 
 
 class NotReady(RuntimeError):
@@ -35,6 +36,8 @@ class Appraisal:
         self.data = data
         self._snapshots = {}
         self._layers = {}
+        self._cache = {}  # derived results (Isochrones, parsed datasets), rebuilt on demand
+        self.data.setdefault("datasets", {})
 
     # ------------------------------------------------------------ lifecycle
     @classmethod
@@ -102,8 +105,10 @@ class Appraisal:
     def set_site(self, polygon, source):
         self.data["site"] = {"source": source, "crs": "EPSG:27700", "geometry": mapping(polygon)}
         self.data["snapshots"] = {}  # context belongs to the old Site
+        self.data["datasets"] = {k: v for k, v in self.data.get("datasets", {}).items() if v.get("keep_on_new_site")}
         self._snapshots.clear()
         self._layers.clear()
+        self._cache.clear()
         self.save()
 
     def set_study_distance(self, metres):
@@ -122,8 +127,34 @@ class Appraisal:
                                            "extent": list(extent.bounds) if extent is not None else None}
         self._snapshots[profile] = snap
         self._layers.pop(profile, None)
+        self._cache.clear()
         self.save()
         return snap
+
+    def store_dataset(self, name, filename, content, **meta):
+        """A non-OpenStreetMap dataset (NaPTAN, terrain, wind...), saved in the Appraisal with its credit."""
+        rel = f"snapshots/{filename}"
+        path = self.folder / rel
+        path.parent.mkdir(exist_ok=True)
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content, encoding="utf-8")
+        self.data["datasets"][name] = {"file": rel, **meta}
+        self._cache.clear()
+        self.save()
+
+    def dataset(self, name):
+        return self.data["datasets"].get(name)
+
+    def dataset_path(self, name):
+        meta = self.dataset(name)
+        return self.folder / meta["file"] if meta else None
+
+    def cached(self, key, make):
+        if key not in self._cache:
+            self._cache[key] = make()
+        return self._cache[key]
 
     # ------------------------------------------------------------ context
     def snapshot(self, profile):
@@ -138,8 +169,37 @@ class Appraisal:
 
     def layers(self, profile):
         if profile not in self._layers:
-            self._layers[profile] = context.parse(self.snapshot(profile).raw)
+            parse = context.parse_movement if profile == "movement" else context.parse
+            self._layers[profile] = parse(self.snapshot(profile).raw)
         return self._layers[profile]
+
+    def movement(self):
+        return self.layers("movement")
+
+    def stops(self):
+        """(stops, credit): NaPTAN where it was fetched, otherwise OpenStreetMap."""
+        def make():
+            path = self.dataset_path("naptan")
+            if path and path.exists():
+                meta = self.dataset("naptan")
+                return (transport.parse(path.read_text(encoding="utf-8")),
+                        f"{transport.CREDIT}, retrieved {_nice(meta['retrieved'])}")
+            m = self.movement()
+            return transport.from_osm(m.stops, m.stations), None
+        return self.cached("stops", make)
+
+    def isochrones(self):
+        def make():
+            water = self.layers("location").water if "location" in self.data["snapshots"] else []
+            try:
+                return isochrones.compute(self.require_site().boundary, self.movement(), water)
+            except isochrones.NoNetwork as exc:
+                raise NotReady(str(exc)) from None
+        return self.cached("isochrones", make)
+
+    def covers(self, profile, bounds):
+        extent = self.data["snapshots"].get(profile, {}).get("extent")
+        return profile in self.data["snapshots"] and (not extent or box(*extent).buffer(1).contains(bounds))
 
     def require_coverage(self, profile, bounds):
         """Refuse to draw a Frame that reaches past the fetched data, rather than show blank context."""
@@ -147,7 +207,7 @@ class Appraisal:
         if extent and not box(*extent).buffer(1).contains(bounds):
             raise NotReady("This Frame reaches beyond the context fetched for the Site. Refresh context.")
 
-    def fetch_extents(self, location_scale=25000):
+    def fetch_extents(self, location_scale=None):
         """The BNG boxes to fetch: the widest Frame at the scale each Diagram will use, plus 10% air."""
         area = self.study_area
         cx, cy = area.centroid.coords[0]
@@ -163,18 +223,42 @@ class Appraisal:
             hh = LOCATION_FETCH_FRAME[1] * scale / 1000 * 0.55
             return box(cx - hw, cy - hh, cx + hw, cy + hh)
 
-        return {"study": around(plan_scale), "location": around(location_scale)}
+        location_scale = location_scale or max(frames.LOCATION_SCALES)  # so either Location scale works
+        movement = self.require_site().boundary.buffer(MOVEMENT_REACH_M).envelope
+        return {"study": around(plan_scale), "location": around(location_scale), "movement": movement}
 
-    def refresh_context(self, location_scale=25000, endpoints=context.ENDPOINTS, progress=lambda msg: None):
+    def refresh_context(self, location_scale=None, endpoints=context.ENDPOINTS, progress=lambda msg: None):
         """Fetch fresh context from OpenStreetMap and snapshot it. Slow: tens of seconds, minutes if busy."""
         s = self.require_site()
         lon, lat = geo.from_bng(*s.boundary.centroid.coords[0])
         progress("Finding the Jurisdiction")
         self.jurisdiction = context.jurisdiction(lon, lat, endpoints)
-        queries = {"study": context.study_query, "location": context.location_query}
-        for profile, extent in self.fetch_extents(location_scale).items():
+        queries = {"study": context.study_query, "location": context.location_query,
+                   "movement": context.movement_query}
+        extents = self.fetch_extents(location_scale)
+        for profile, extent in extents.items():
             progress(f"Fetching {profile} context")
             w, s_, e, n = geo.geom_from_bng(extent).bounds
             raw = context.fetch(queries[profile]((s_, w, n, e)), endpoints)
             self.store_snapshot(profile, raw, raw.pop("_endpoint", ""), extent=extent)
+        progress("Fetching NaPTAN bus and rail stops")
+        self.refresh_naptan(extents["movement"])
         self.save()
+
+    def refresh_naptan(self, extent):
+        """NaPTAN stops for the movement extent. Not fatal: Diagrams fall back to OpenStreetMap stops."""
+        codes = transport.area_codes(self.movement().stops)
+        self.data["datasets"].pop("naptan", None)
+        if not codes:
+            return
+        try:
+            text = transport.fetch_csv(codes)
+        except transport.TransportProblem:
+            return
+        self.store_dataset("naptan", f"naptan-{date.today().isoformat()}.csv", transport.filtered_csv(text, extent),
+                           retrieved=date.today().isoformat(), areas=codes, credit=transport.CREDIT)
+
+
+def _nice(iso):
+    d = date.fromisoformat(iso)
+    return f"{d.day} {d:%b %Y}"

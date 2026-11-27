@@ -54,7 +54,7 @@
     <h2><span>5</span>Diagrams</h2>
     <label>Diagram<select id="d-kind"></select></label>
     <label>Frame<select id="d-frame"></select></label>
-    <label id="d-scale-wrap">Scale<select id="d-scale"></select></label>
+    <div id="d-options"></div>
     <div class="row">
       <button id="d-preview">Preview</button>
       <button id="d-export" class="primary">Export</button>
@@ -69,7 +69,7 @@
   <div id="map"></div>
   <div id="draw-hint" hidden>Click to add corners · Double-click to finish · Esc to cancel</div>
   <section id="preview" hidden>
-    <header><span id="preview-title"></span><button id="preview-close">Close</button></header>
+    <header><span id="preview-title"></span><span id="preview-notes"></span><button id="preview-close">Close</button></header>
     <div id="preview-body"></div>
   </section>
 </main>

@@ -38,7 +38,7 @@ def frame_size(svg):
 
 
 def export(diagram, folder, stem):
-    folder = Path(folder)
+    folder = Path(folder).resolve()  # Edge is given a file:// URI, which must be absolute
     folder.mkdir(parents=True, exist_ok=True)
     svg_path = folder / f"{stem}.svg"
     pdf_path = folder / f"{stem}.pdf"

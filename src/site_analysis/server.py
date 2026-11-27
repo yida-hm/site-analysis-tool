@@ -14,7 +14,8 @@ from urllib.parse import parse_qs, urlparse
 from shapely.geometry import mapping
 
 from . import __version__, appraisal, context, export, geo, site
-from .diagrams import BUILDERS
+from . import diagrams
+from .diagrams import SPECS
 from .frames import FRAMES, LOCATION_SCALES
 
 UI = Path(__file__).parent / "ui"
@@ -38,7 +39,8 @@ def _wgs84(geom):
 
 def summary():
     a = State.appr
-    out = {"version": __version__, "frames": list(FRAMES), "diagrams": list(BUILDERS),
+    out = {"version": __version__, "frames": list(FRAMES), "diagrams": [s.kind for s in SPECS],
+           "diagram_specs": [s.describe() for s in SPECS],
            "location_scales": list(LOCATION_SCALES), "job": State.job, "appraisal": None,
            "default_folder": str(Path.home() / "Documents" / "Site Appraisals")}
     if a is None:
@@ -51,15 +53,16 @@ def summary():
         "site": _wgs84(s.boundary) if s else None, "site_source": s.source if s else None,
         "site_area_m2": round(s.boundary.area) if s else None,
         "study_area": _wgs84(a.study_area) if s else None,
+        "datasets": a.data.get("datasets", {}),
     }
     return out
 
 
-def _refresh(location_scale):
+def _refresh():
     def progress(msg):
         State.job["message"] = msg
     try:
-        State.appr.refresh_context(location_scale=location_scale, progress=progress)
+        State.appr.refresh_context(progress=progress)
         State.job.update(running=False, message="Context fetched", error=None)
     except Exception as exc:  # surfaced to the user through /api/state
         State.job.update(running=False, message="", error=str(exc))
@@ -168,33 +171,29 @@ class Handler(BaseHTTPRequestHandler):
     def _context(self):
         a = self._need()
         a.require_site()
-        scale = int(self._json().get("location_scale", 25000))
         with State.lock:
             if State.job["running"]:
                 raise appraisal.NotReady("Context is already being fetched.")
             State.job.update(running=True, message="Starting", error=None)
-        threading.Thread(target=_refresh, args=(scale,), daemon=True).start()
+        threading.Thread(target=_refresh, daemon=True).start()
         self._send(202, summary())
 
-    def _build(self, kind, frame, scale=None):
-        if kind not in BUILDERS:
-            raise ValueError(f"Unknown Diagram: {kind}")
+    def _build(self, req):
+        kind, frame = req.get("kind", "location"), req.get("frame", "full")
         if frame not in FRAMES:
             raise ValueError(f"Unknown Frame: {frame}")
-        kwargs = {"scale": scale} if kind == "location" and scale else {}
-        return BUILDERS[kind](self._need(), frame=frame, **kwargs)
+        opts = {k: v for k, v in req.items() if k not in ("kind", "frame")}
+        return diagrams.build(self._need(), kind, frame, **opts), opts
 
     def _diagram(self, q):
-        scale = int(q["scale"][0]) if q.get("scale") else None
-        d = self._build(q.get("kind", ["location"])[0], q.get("frame", ["full"])[0], scale)
-        self._send(200, d.svg, "image/svg+xml")
+        d, _ = self._build({k: v[0] for k, v in q.items()})
+        self._send(200, {"svg": d.svg, "notes": d.notes, "scale": d.scale, "kind": d.kind})
 
     def _export(self):
-        req = self._json()
-        d = self._build(req.get("kind"), req.get("frame", "full"), req.get("scale"))
-        frame = d.frame.replace(":", "x")  # "16:9" is not a valid Windows filename
-        paths = export.export(d, self._need().exports_dir, f"{d.kind}-{frame}-1to{d.scale}")
-        self._send(200, {"files": {k: str(v) for k, v in paths.items()}, "state": summary()})
+        d, opts = self._build(self._json())
+        stem = diagrams.stem(d.kind, d.frame, d.scale, opts)  # "16:9" becomes "16x9": valid on Windows
+        paths = export.export(d, self._need().exports_dir, stem)
+        self._send(200, {"files": {k: str(v) for k, v in paths.items()}, "notes": d.notes, "state": summary()})
 
     def _open_exports(self):
         os.startfile(self._need().exports_dir)  # Windows: opens the folder in Explorer

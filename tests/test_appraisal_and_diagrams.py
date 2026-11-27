@@ -1,29 +1,12 @@
 """An Appraisal round-trips through its folder, and every Diagram obeys the House Style rules."""
 import json
-import pathlib
 import re
 
 import pytest
-from shapely.geometry import Polygon
 
-from site_analysis import appraisal, frames, style
+from conftest import FIXTURE, SITE
+from site_analysis import appraisal, diagrams, frames, style
 from site_analysis.diagrams import figure_ground, location
-
-FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "charleston_small.json"
-SITE = Polygon([(264730, 844430), (264900, 844430), (264900, 844600), (264730, 844600)])
-
-
-@pytest.fixture
-def appr(tmp_path):
-    a = appraisal.Appraisal.create(tmp_path / "Charleston", name="Charleston Academy")
-    a.set_site(SITE, source="drawn")
-    a.set_study_distance(250)
-    raw = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    a.store_snapshot("study", raw, endpoint="fixture")
-    a.store_snapshot("location", raw, endpoint="fixture")
-    a.jurisdiction = "Scotland"
-    a.save()
-    return a
 
 
 def test_appraisal_round_trips(appr):
@@ -46,10 +29,13 @@ def font_sizes_pt(svg):
     return [float(v) / style.PT for v in re.findall(r'font-size="([\d.]+)"', svg)]
 
 
-@pytest.mark.parametrize("module", [figure_ground, location])
-@pytest.mark.parametrize("frame", ["full", "half", "single"])
-def test_every_diagram_obeys_the_house_style(appr, module, frame):
-    d = module.build(appr, frame=frame)
+PLAN_KINDS = [s.kind for s in diagrams.SPECS if s.group == "Plan"]
+
+
+@pytest.mark.parametrize("kind", PLAN_KINDS)
+@pytest.mark.parametrize("frame", ["full", "half", "16:9"])
+def test_every_diagram_obeys_the_house_style(appr, kind, frame):
+    d = diagrams.build(appr, kind, frame)
     w, h = frames.FRAMES[frame]
     assert f'width="{w}mm"' in d.svg and f'height="{h}mm"' in d.svg
     assert 'id="North_point"' in d.svg and 'id="Scale_bar"' in d.svg
@@ -58,6 +44,7 @@ def test_every_diagram_obeys_the_house_style(appr, module, frame):
     assert min(font_sizes_pt(d.svg)) >= style.MIN_TEXT_PT - 1e-6
     assert d.scale in (frames.PLAN_SCALES + frames.LOCATION_SCALES)
     assert "NTS" not in d.svg
+    assert len(d.themes - {"site"}) <= 3, "No more than three Themes per Diagram, plus the Site"
 
 
 def test_figure_ground_draws_every_building_in_ink(appr):

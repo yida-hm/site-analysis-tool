@@ -120,17 +120,34 @@ def source_line(w, h, sentence):
     return group("Source_line", *parts), strip
 
 
-def key(x, y, rows, title="KEY"):
-    """rows: (sample_svg_fn(x, y_centre), label). Drawn on a white panel."""
-    row_h = 5.2
-    width = 14 + max(text_width_mm(label, 7) for _, label in rows) + 3
-    height = 6.5 + row_h * len(rows)
+KEY_ROW_H = 5.2
+KEY_LINE_H = 3.4
+
+
+def key_size(rows, sections=()):
+    width = max([14 + text_width_mm(label, 7) for _, label in rows]
+                + [2.5 + text_width_mm(s, 7) for t, ls in sections for s in (t, *ls)] + [20]) + 3
+    height = 6.5 + KEY_ROW_H * len(rows) + sum(3 + KEY_LINE_H * (1 + len(ls)) for _, ls in sections)
+    return width, height
+
+
+def key(x, y, rows, title="KEY", sections=()):
+    """rows: (sample_svg_fn(x, y_centre), label). sections: (title, [lines]) set below the rows, such as a
+    list of bus routes. Drawn on a white panel."""
+    width, height = key_size(rows, sections)
     parts = [f'<rect x="{x}" y="{y}" width="{width:.2f}" height="{height:.2f}" fill="{PAPER}" fill-opacity="0.92"/>',
              text(x + 2.5, y + 4.4, title, 7, 600)]
     for i, (sample, label) in enumerate(rows):
-        cy = y + 8.2 + i * row_h
+        cy = y + 8.2 + i * KEY_ROW_H
         parts.append(sample(x + 2.5, cy))
         parts.append(text(x + 14, cy + 1.1, label, 7, 400))
+    cy = y + 6.5 + KEY_ROW_H * len(rows)
+    for title_, lines_ in sections:
+        cy += 3 + KEY_LINE_H
+        parts.append(text(x + 2.5, cy, title_, 7, 600))
+        for line in lines_:
+            cy += KEY_LINE_H
+            parts.append(text(x + 2.5, cy, line, 7, 400))
     return group("Key", *parts)
 
 

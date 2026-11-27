@@ -66,6 +66,21 @@ node[place~"^(city|town|village|suburb|neighbourhood|hamlet)$"]({b}););
 out geom;"""
 
 
+ROUTE_MODES = "bus|coach|trolleybus|train|tram|light_rail|subway|ferry|bicycle"
+
+
+def movement_query(bbox):
+    """Everything people move along: the whole highway network (for routing), rail, stops, and service
+    routes. Route geometry is clipped to the box, or a bus to Aberdeen would arrive whole."""
+    b = _bbox(bbox)
+    return f"""[out:json][timeout:240];
+(way[highway]({b});way[railway~"^(rail|light_rail|tram|subway)$"]({b});
+node[highway=bus_stop]({b});node[railway~"^(station|halt|tram_stop)$"]({b});node[amenity=ferry_terminal]({b}););
+out geom;
+rel[type=route][route~"^({ROUTE_MODES})$"]({b});
+out geom({b});"""
+
+
 def jurisdiction_query(lon, lat):
     return (f'[out:json][timeout:60];is_in({lat:.6f},{lon:.6f})->.a;'
             f'area.a["boundary"="administrative"]["admin_level"="4"];out tags;')
@@ -140,6 +155,7 @@ class Layers:
     places: list = field(default_factory=list)     # (name, kind, Point)
     stops: list = field(default_factory=list)
     stations: list = field(default_factory=list)   # (name, Point)
+    building_tags: list = field(default_factory=list)  # one dict per building polygon, same order, with "_id"
 
 
 def assemble_rings(segments):
@@ -225,7 +241,10 @@ def parse(raw):
         if e["type"] == "relation":
             layer = _area_layer(t)
             if layer:
-                getattr(L, layer).extend(_multipolygon(e))
+                polys = _multipolygon(e)
+                getattr(L, layer).extend(polys)
+                if layer == "buildings":
+                    L.building_tags.extend({**t, "_id": f"r{e['id']}"} for _ in polys)
             continue
         if "geometry" not in e:
             continue
@@ -235,6 +254,8 @@ def parse(raw):
         layer = _area_layer(t) if closed else None
         if layer:
             getattr(L, layer).append(_poly(coords))
+            if layer == "buildings":
+                L.building_tags.append({**t, "_id": f"w{e['id']}"})
         elif t.get("railway") == "rail" and not t.get("service"):
             L.rail.append(LineString(coords))
         if t.get("waterway") in ("river", "canal") and t.get("name"):
@@ -263,5 +284,106 @@ def _to_bng(L):
     L.road_names = [(n, r, c, g) for (n, r, c, _), g in zip(L.road_names, proj([x[3] for x in L.road_names]))]
     L.places = [(n, k, g) for (n, k, _), g in zip(L.places, proj([x[2] for x in L.places]))]
     L.stations = [(n, g) for (n, _), g in zip(L.stations, proj([x[1] for x in L.stations]))]
-    L.buildings = [b for b in L.buildings if not b.is_empty and b.area > 0]
+    keep = [i for i, b in enumerate(L.buildings) if not b.is_empty and b.area > 0]
+    L.buildings = [L.buildings[i] for i in keep]
+    L.building_tags = [L.building_tags[i] for i in keep] if len(L.building_tags) > max(keep, default=-1) else         [{} for _ in keep]
     return L
+
+
+# ---------------------------------------------------------------- movement
+
+PATH_KINDS = {"footway": "footpath", "path": "footpath", "pedestrian": "footpath", "steps": "footpath",
+              "bridleway": "footpath", "track": "footpath", "cycleway": "cycle"}
+NOT_WALKABLE = {"motorway", "motorway_link", "construction", "proposed", "raceway", "bus_guideway", "platform",
+                "corridor", "elevator", "bus_stop"}
+
+
+def walkable(t):
+    """Whether a highway can be walked: the network Isochrones are measured on."""
+    if t.get("highway") in NOT_WALKABLE or t.get("area") == "yes":
+        return False
+    if t.get("foot") in ("no", "private", "use_sidepath"):
+        return False
+    if t.get("access") in ("no", "private") and t.get("foot") not in ("yes", "designated", "permissive"):
+        return False
+    return True
+
+
+@dataclass
+class Movement:
+    graph_ways: list = field(default_factory=list)  # (node ids, BNG coords, tags) for every walkable way
+    paths: list = field(default_factory=list)       # (kind, LineString, tags): footpath | cycle
+    core_paths: list = field(default_factory=list)  # (name, LineString) Scottish core paths
+    rail: list = field(default_factory=list)        # (railway, LineString)
+    routes: list = field(default_factory=list)      # dict(mode, ref, name, network, lines, stops)
+    stops: list = field(default_factory=list)       # (name, ref, atco, Point) from OpenStreetMap
+    stations: list = field(default_factory=list)    # (name, kind, Point)
+
+
+def parse_movement(raw):
+    M = Movement()
+    geoms = []  # every LineString/Point, projected in one call at the end
+
+    def keep(g):
+        geoms.append(g)
+        return len(geoms) - 1
+
+    ways, routes = [], []
+    for e in raw["elements"]:
+        t = e.get("tags", {})
+        if e["type"] == "node":
+            if t.get("highway") == "bus_stop":
+                M.stops.append((t.get("name", ""), t.get("local_ref") or t.get("ref", ""),
+                                t.get("naptan:AtcoCode", ""), keep(Point(e["lon"], e["lat"]))))
+            elif t.get("railway") in ("station", "halt", "tram_stop") or t.get("amenity") == "ferry_terminal":
+                kind = "ferry" if t.get("amenity") == "ferry_terminal" else t.get("station", t["railway"])                     if t.get("railway") else "ferry"
+                M.stations.append((t.get("name", ""), kind, keep(Point(e["lon"], e["lat"]))))
+            continue
+        if e["type"] == "relation":
+            lines, stops = [], []
+            for m in e.get("members", []):
+                if m.get("type") == "way" and len(m.get("geometry") or []) >= 2:
+                    pts = [(g["lon"], g["lat"]) for g in m["geometry"] if g]
+                    if len(pts) >= 2:
+                        lines.append(keep(LineString(pts)))
+                elif m.get("type") == "node" and "lat" in m:
+                    stops.append(keep(Point(m["lon"], m["lat"])))
+            if lines:
+                routes.append(dict(mode=t.get("route", ""), ref=t.get("ref", ""), name=t.get("name", ""),
+                                   network=t.get("network", ""), frm=t.get("from", ""), to=t.get("to", ""),
+                                   operator=t.get("operator", ""), lines=lines, stops=stops))
+            continue
+        if "geometry" not in e or len(e["geometry"]) < 2:
+            continue
+        coords = [(g["lon"], g["lat"]) for g in e["geometry"]]
+        hw, rw = t.get("highway"), t.get("railway")
+        if rw in ("rail", "light_rail", "tram", "subway") and not t.get("service"):
+            M.rail.append((rw, keep(LineString(coords))))
+        if not hw:
+            continue
+        idx = keep(LineString(coords))
+        if walkable(t):
+            ways.append((e.get("nodes") or [], idx, t))
+        kind = PATH_KINDS.get(hw)
+        if hw == "track" and t.get("designation") != "core_path":
+            kind = None
+        if kind and t.get("footway") not in ("sidewalk", "crossing") and t.get("area") != "yes":
+            if t.get("bicycle") == "designated" and kind == "footpath":
+                kind = "cycle"
+            M.paths.append((kind, idx, t))
+        if t.get("designation") == "core_path":
+            M.core_paths.append((t.get("name", "") or t.get("ref", ""), idx))
+
+    projected = list(geo.geom_to_bng(np.array(geoms, dtype=object))) if geoms else []
+    M.stops = [(n, r, a, projected[i]) for n, r, a, i in M.stops]
+    M.stations = [(n, k, projected[i]) for n, k, i in M.stations]
+    M.rail = [(k, projected[i]) for k, i in M.rail]
+    M.paths = [(k, projected[i], t) for k, i, t in M.paths]
+    M.core_paths = [(n, projected[i]) for n, i in M.core_paths]
+    M.graph_ways = [(nodes, list(projected[i].coords), t) for nodes, i, t in ways
+                    if len(nodes) == len(projected[i].coords)]
+    for r in routes:
+        r["lines"] = [projected[i] for i in r["lines"]]
+        r["stops"] = [projected[i] for i in r["stops"]]
+    M.routes = routes
+    return M

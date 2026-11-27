@@ -47,3 +47,4 @@ main { position: relative; }
 #preview header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--paper); border-bottom: 1px solid var(--line); font-size: 13px; }
 #preview-body { flex: 1; overflow: auto; display: grid; place-items: center; padding: 24px; }
 #preview-body svg { width: 100%; height: auto; max-height: 100%; background: var(--paper); box-shadow: 0 2px 12px rgba(0,0,0,.08); }
+#preview-notes { flex: 1; margin: 0 16px; color: #B3261E; font-size: 12px; }

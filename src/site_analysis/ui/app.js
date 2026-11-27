@@ -42,7 +42,9 @@ function initMap() {
         tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
         attribution: "© OpenStreetMap contributors" } },
       // Neutral base, as in the House Style: colour is kept for the Site
-      layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-saturation": -1, "raster-opacity": 0.8 } }],
+      // Greyscale but at full strength, so street names stay readable while drawing the red line
+      layers: [{ id: "osm", type: "raster", source: "osm",
+        paint: { "raster-saturation": -1, "raster-contrast": 0.2, "raster-brightness-max": 0.97 } }],
     },
     center: [-3.6, 55.6], zoom: 5.2,
   });
@@ -139,10 +141,10 @@ function render() {
     : hasContext ? `OpenStreetMap snapshot from ${fmtDate(snaps.study.retrieved)}.` : "";
   $("ctx-info").style.color = job.error && !job.running ? SITE_RED : "";
 
-  setOptions($("d-kind"), state.diagrams, (v) => v.replace("-", " ").replace(/^./, (c) => c.toUpperCase()));
+  const specs = Object.fromEntries(state.diagram_specs.map((s) => [s.kind, s]));
+  setOptions($("d-kind"), state.diagram_specs.map((s) => s.kind), (v) => specs[v].label);
   setOptions($("d-frame"), state.frames, (v) => v[0].toUpperCase() + v.slice(1));
-  setOptions($("d-scale"), state.location_scales, (v) => `1:${Number(v).toLocaleString("en-GB").replace(",", " ")}`);
-  $("d-scale-wrap").hidden = $("d-kind").value !== "location";
+  renderOptions(specs[$("d-kind").value]);
   $("d-info").innerHTML = a && a.exports.length ? `${a.exports.length} files in exports · <a href="#" id="open-exports">Open folder</a>` : "";
   if ($("open-exports")) $("open-exports").onclick = (e) => { e.preventDefault(); run(() => post("/api/open-exports")); };
 
@@ -171,10 +173,22 @@ function pollJob() {
   }, 1500);
 }
 
+// Each Diagram declares its own options (scale, date, time...): draw a select for each, keeping choices
+function renderOptions(spec) {
+  const box = $("d-options");
+  if (!spec) { box.innerHTML = ""; return; }
+  if (box.dataset.kind !== spec.kind) {
+    box.dataset.kind = spec.kind;
+    box.innerHTML = spec.options.map((o) =>
+      `<label>${o.label}<select data-opt="${o.name}">` +
+      o.choices.map((c) => `<option value="${c.value}"${c.value === o.default ? " selected" : ""}>${c.label}</option>`).join("") +
+      `</select></label>`).join("");
+  }
+}
+
 function diagramQuery() {
-  const kind = $("d-kind").value, frame = $("d-frame").value;
-  const q = { kind, frame };
-  if (kind === "location") q.scale = Number($("d-scale").value);
+  const q = { kind: $("d-kind").value, frame: $("d-frame").value };
+  for (const sel of document.querySelectorAll("#d-options select")) q[sel.dataset.opt] = sel.value;
   return q;
 }
 
@@ -201,14 +215,17 @@ function wire() {
   $("study").oninput = () => ($("study-out").textContent = `${$("study").value} m`);
   $("study").onchange = () => run(async () => { state = await post("/api/study", { distance: Number($("study").value) }); render(); });
   $("ctx-refresh").onclick = () => run(async () => {
-    state = await post("/api/context/refresh", { location_scale: Number($("d-scale").value) || 25000 }); render(); pollJob();
+    state = await post("/api/context/refresh", {}); render(); pollJob();
   });
   $("d-kind").onchange = render;
   $("d-preview").onclick = () => run(async () => {
     const q = diagramQuery();
-    const svg = await api("/api/diagram?" + new URLSearchParams(q));
-    $("preview-body").innerHTML = svg;
-    $("preview-title").textContent = `${$("d-kind").selectedOptions[0].text} · ${$("d-frame").selectedOptions[0].text} Frame`;
+    $("d-preview").disabled = true;
+    let res;
+    try { res = await api("/api/diagram?" + new URLSearchParams(q)); } finally { $("d-preview").disabled = false; }
+    $("preview-body").innerHTML = res.svg;
+    $("preview-title").textContent = `${$("d-kind").selectedOptions[0].text} · ${$("d-frame").selectedOptions[0].text} Frame · 1:${Number(res.scale).toLocaleString("en-GB").replace(",", " ")}`;
+    $("preview-notes").textContent = (res.notes || []).join(" ");
     $("preview").hidden = false;
   });
   $("preview-close").onclick = () => ($("preview").hidden = true);
