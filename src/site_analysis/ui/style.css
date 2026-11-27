@@ -47,4 +47,10 @@ main { position: relative; }
 #preview header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--paper); border-bottom: 1px solid var(--line); font-size: 13px; }
 #preview-body { flex: 1; overflow: auto; display: grid; place-items: center; padding: 24px; }
 #preview-body svg { width: 100%; height: auto; max-height: 100%; background: var(--paper); box-shadow: 0 2px 12px rgba(0,0,0,.08); }
+.data-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin: 10px 0; }
+.data-row b { font-weight: 500; font-size: 13px; }
+.data-row .muted { margin-top: 2px; }
+.popup-h label { margin: 6px 0; }
+.popup-h input { width: 90px; display: inline-block; margin: 0 6px 0 0; }
+.popup-h .row button { padding: 4px 10px; font-size: 12px; }
 #preview-notes { flex: 1; margin: 0 16px; color: #B3261E; font-size: 12px; }

@@ -13,7 +13,9 @@ from urllib.parse import parse_qs, urlparse
 
 from shapely.geometry import mapping
 
-from . import __version__, appraisal, context, export, geo, site
+import numpy as np
+
+from . import __version__, appraisal, context, export, geo, heights, site, wind
 from . import diagrams
 from .diagrams import SPECS
 from .frames import FRAMES, LOCATION_SCALES
@@ -22,7 +24,7 @@ UI = Path(__file__).parent / "ui"
 HOST, PORT = "127.0.0.1", 8765
 ALLOWED_ORIGINS = {f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"}
 USER_FACING = (appraisal.NotReady, appraisal.AppraisalExists, site.ImportProblem, context.FetchProblem,
-               export.ExportProblem, FileNotFoundError, ValueError)
+               export.ExportProblem, wind.WindProblem, FileNotFoundError, ValueError)
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 
@@ -116,6 +118,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, summary())
         if url.path == "/api/diagram":
             return self._run(lambda: self._diagram(parse_qs(url.query)))
+        if url.path == "/api/buildings":
+            return self._run(self._buildings)
         self._send(404, {"error": "Not found"})
 
     def do_POST(self):
@@ -123,7 +127,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "Forbidden"})
         routes = {"/api/appraisal": self._appraisal, "/api/site/draw": self._draw, "/api/site/import": self._import,
                   "/api/study": self._study, "/api/context/refresh": self._context, "/api/export": self._export,
-                  "/api/open-exports": self._open_exports}
+                  "/api/open-exports": self._open_exports, "/api/wind/import": self._wind,
+                  "/api/buildings/height": self._height}
         fn = routes.get(urlparse(self.path).path)
         if fn is None:
             return self._send(404, {"error": "Not found"})
@@ -194,6 +199,33 @@ class Handler(BaseHTTPRequestHandler):
         stem = diagrams.stem(d.kind, d.frame, d.scale, opts)  # "16:9" becomes "16x9": valid on Windows
         paths = export.export(d, self._need().exports_dir, stem)
         self._send(200, {"files": {k: str(v) for k, v in paths.items()}, "notes": d.notes, "state": summary()})
+
+    def _wind(self):
+        name = os.path.basename(self.headers.get("X-Filename", "wind.csv"))
+        self._need().import_wind(self._body(), name)
+        self._send(200, summary())
+
+    def _buildings(self):
+        """Study Area buildings as WGS84 GeoJSON with their heights, for checking and overriding on the map."""
+        a = self._need()
+        a.require_site()
+        layers = a.layers("study")
+        area = a.study_area
+        picked = [(b, t, h) for b, t, h in zip(layers.buildings, layers.building_tags, a.heights())
+                  if b.intersects(area)]
+        geoms = geo.geom_from_bng(np.array([b for b, _, _ in picked], dtype=object)) if picked else []
+        feats = [{"type": "Feature", "geometry": mapping(g),
+                  "properties": {"id": t.get("_id", ""), "height": round(h.metres, 1), "source": h.source,
+                                 "source_label": heights.SOURCES[h.source], "kind": t.get("building", "yes")}}
+                 for g, (_, t, h) in zip(geoms, picked)]
+        n_est = sum(1 for _, _, h in picked if h.estimated)
+        self._send(200, {"type": "FeatureCollection", "features": feats, "estimated": n_est})
+
+    def _height(self):
+        req = self._json()
+        h = req.get("height")
+        self._need().set_height(str(req.get("id", "")), None if h in (None, "") else float(h))
+        self._send(200, {"ok": True})
 
     def _open_exports(self):
         os.startfile(self._need().exports_dir)  # Windows: opens the folder in Explorer

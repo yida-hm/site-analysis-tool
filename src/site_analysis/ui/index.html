@@ -50,8 +50,21 @@
     <div id="ctx-info" class="muted"></div>
   </section>
 
+  <section id="s-data" class="step">
+    <h2><span>5</span>Data</h2>
+    <p class="muted">Optional. Diagrams use these when they're there and say so in their Source Line.</p>
+    <div class="data-row">
+      <div><b>Wind</b><div id="wind-info" class="muted"></div></div>
+      <label class="button">Import…<input id="wind-file" type="file" accept=".csv,.txt" hidden></label>
+    </div>
+    <div class="data-row">
+      <div><b>Building heights</b><div id="heights-info" class="muted">Check and set heights on the map.</div></div>
+      <button id="heights-toggle">Show</button>
+    </div>
+  </section>
+
   <section id="s-diagrams" class="step">
-    <h2><span>5</span>Diagrams</h2>
+    <h2><span>6</span>Diagrams</h2>
     <label>Diagram<select id="d-kind"></select></label>
     <label>Frame<select id="d-frame"></select></label>
     <div id="d-options"></div>

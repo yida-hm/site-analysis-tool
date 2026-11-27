@@ -1,7 +1,7 @@
 """Every Diagram the tool makes, with the options the app offers for each."""
 from dataclasses import dataclass, field
 
-from . import figure_ground, location, movement
+from . import climate, figure_ground, location, movement
 from .plan import Option
 
 
@@ -32,9 +32,9 @@ def _location(appr, frame="full", scale="25000"):
     return location.build(appr, frame=frame, scale=int(scale))
 
 
-def _theme(cls):
+def _theme(cls, group="Plan"):
     t = cls()
-    return Spec(t.kind, t.title, t.build, t.options)
+    return Spec(t.kind, t.title, t.build, t.options, group)
 
 
 SPECS = [
@@ -44,6 +44,10 @@ SPECS = [
     _theme(movement.Isochrones),
     _theme(movement.PublicTransport),
     _theme(movement.Footpaths),
+    _theme(climate.Shadow),
+    _theme(climate.ShadowSet, "Sheet"),
+    _theme(climate.SunHours),
+    _theme(climate.WindRose, "Sheet"),
 ]
 BY_KIND = {s.kind: s for s in SPECS}
 BUILDERS = {s.kind: s.build for s in SPECS}

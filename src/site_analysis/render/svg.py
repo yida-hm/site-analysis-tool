@@ -127,7 +127,7 @@ KEY_LINE_H = 3.4
 def key_size(rows, sections=()):
     width = max([14 + text_width_mm(label, 7) for _, label in rows]
                 + [2.5 + text_width_mm(s, 7) for t, ls in sections for s in (t, *ls)] + [20]) + 3
-    height = 6.5 + KEY_ROW_H * len(rows) + sum(3 + KEY_LINE_H * (1 + len(ls)) for _, ls in sections)
+    height = 6.5 + KEY_ROW_H * len(rows) + sum(3 + KEY_LINE_H * ((1 if t else 0) + len(ls)) for t, ls in sections)
     return width, height
 
 
@@ -143,8 +143,10 @@ def key(x, y, rows, title="KEY", sections=()):
         parts.append(text(x + 14, cy + 1.1, label, 7, 400))
     cy = y + 6.5 + KEY_ROW_H * len(rows)
     for title_, lines_ in sections:
-        cy += 3 + KEY_LINE_H
-        parts.append(text(x + 2.5, cy, title_, 7, 600))
+        cy += 3
+        if title_:
+            cy += KEY_LINE_H
+            parts.append(text(x + 2.5, cy, title_, 7, 600))
         for line in lines_:
             cy += KEY_LINE_H
             parts.append(text(x + 2.5, cy, line, 7, 400))

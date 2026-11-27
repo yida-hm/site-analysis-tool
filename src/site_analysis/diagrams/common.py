@@ -137,10 +137,10 @@ def roads(view, road_list, casing=ROAD_CASING):
     return f'<g id="Roads"><g {a} stroke="{casing}">{cas}</g><g {a} stroke="{PAPER}">{fil}</g></g>'
 
 
-def base_map(view, layers, site, buildings=True, paths=True):
+def base_map(view, layers, site, buildings=True, paths=True, built_up=None):
     """Neutral base: land, water, streets, paths and buildings in greys. Colour arrives with the Themes."""
     out = []
-    if not buildings:
+    if built_up if built_up is not None else not buildings:
         out += [f'<path d="{view.d(g)}" fill="{BUILT_UP}" fill-rule="evenodd"/>' for g in view.visible(layers.built_up)]
     out += [f'<path d="{view.d(g)}" fill="{WOOD_BASE}" fill-rule="evenodd"/>' for g in view.visible(layers.wood)]
     out += [f'<path d="{view.d(g)}" fill="{GREEN_BASE}" fill-rule="evenodd"/>' for g in view.visible(layers.green)]
@@ -204,6 +204,27 @@ def furniture(w, h, strip, scale, key_rows, sections=(), north=True):
     if scale:
         out.append(scale_bar(6, h - strip - 4.5, scale))
     return out
+
+
+def buildings_svg(view, buildings, site, pad=20):
+    """Buildings on top of a Theme (shadows, sun hours), Site buildings a shade darker."""
+    b = []
+    for g in view.visible(buildings, pad):
+        on_site = site.contains(g.representative_point())
+        b.append(f'<path d="{view.d(g)}" fill="{BUILDING_SITE if on_site else BUILDING}"/>')
+    return (f'<g id="Buildings" stroke="{BUILDING_EDGE}" stroke-width="{LINE["building"]}" stroke-linejoin="round" '
+            f'fill-rule="evenodd">' + "".join(b) + "</g>")
+
+
+def key_inline(x, y, rows, gap=6):
+    """A one-line key (sample, label, sample, label...) for sheets where a key panel won't fit."""
+    from ..render.svg import text_width_mm
+    out = []
+    for sample, label in rows:
+        out.append(sample(x, y))
+        out.append(text(x + 11, y + 1.1, label, 7, 400))
+        x += 11 + text_width_mm(label, 7) + gap
+    return "".join(out)
 
 
 def caption(x, y, s, pt=7, weight=500, fill=INK, anchor="start"):

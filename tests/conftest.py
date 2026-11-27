@@ -55,3 +55,23 @@ def appr(tmp_path):
     a.jurisdiction = "Scotland"
     a.save()
     return a
+
+
+def wind_csv(years=2, seed=7):
+    """Hourly readings with a south-westerly prevailing wind, as a generic CSV (time, direction, speed in m/s)."""
+    import numpy as np
+    from datetime import datetime, timedelta
+    rng = np.random.RandomState(seed)
+    n = years * 365 * 24
+    start = datetime(2024, 1, 1)
+    prevailing = rng.rand(n) < 0.45
+    direction = np.where(prevailing, rng.normal(225, 25, n), rng.uniform(0, 360, n)) % 360
+    speed = np.abs(rng.normal(5, 3, n))
+    rows = [f"{(start + timedelta(hours=i)):%Y-%m-%d %H:%M},{direction[i]:.0f},{speed[i]:.1f}" for i in range(n)]
+    return "time,wind_direction_deg,wind_speed_ms\n" + "\n".join(rows) + "\n"
+
+
+@pytest.fixture
+def appr_wind(appr):
+    appr.import_wind(wind_csv(), "station.csv")
+    return appr

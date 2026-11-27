@@ -30,7 +30,8 @@ Your browser opens at http://127.0.0.1:8765. Then work through the steps in the 
 2. **Site:** draw the red line on the map, or import it as DXF (in British National Grid), KML or GeoJSON.
 3. **Study Area:** set how far around the Site the analysis reaches.
 4. **Context:** fetch OpenStreetMap data and NaPTAN stops. They're kept as dated snapshots inside the Appraisal.
-5. **Diagrams:** pick a Diagram and its options, preview, then export at any Frame. Each export writes an SVG, a PDF and a PNG to the Appraisal's `exports` folder.
+5. **Data:** optional imports (wind), and building heights to check.
+6. **Diagrams:** pick a Diagram and its options, preview, then export at any Frame. Each export writes an SVG, a PDF and a PNG to the Appraisal's `exports` folder.
 
 ## Diagrams
 
@@ -41,6 +42,14 @@ Your browser opens at http://127.0.0.1:8765. Then work through the steps in the 
 | Isochrones | 5, 10 and 20 minute walks on the real network | OpenStreetMap |
 | Public transport | Bus routes, stops (with the routes that call there), stations, 5 and 10 minute walks | NaPTAN, OpenStreetMap |
 | Footpath network | Footpaths, cycle paths, the National Cycle Network and core paths | OpenStreetMap |
+| Sun and shadow | Shadows at a date and time, with the sun's direction | NOAA solar algorithm, building heights |
+| Sun and shadow: standard frames | 21 March, June and December at 09:00, 12:00 and 15:00 on one sheet | as above |
+| Sun hours | Hours of direct sun across the Site and 120 m round it, with the BRE 2-hour line | as above |
+| Prevailing wind | Arrows weighted by frequency, the annual rose and the four seasons | Imported wind data |
+
+Building heights come from OpenStreetMap where it has them; the rest are Estimated by building type, flagged in the preview and the Source Line. Click a building on the map (Data step, Building heights) to set its real height.
+
+Wind data is imported in the Data step: a Met Office MIDAS Open hourly weather observation file (free CEDA account, Open Government Licence), or any CSV with direction and speed columns.
 
 The SVG's top-level groups (Base_map, Site, Labels, Key, Scale_bar and so on) open as named layers in Illustrator.
 

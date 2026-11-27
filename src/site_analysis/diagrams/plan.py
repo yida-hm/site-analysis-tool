@@ -47,6 +47,7 @@ class PlanTheme:
     buildings = True
     base_paths = True
     street_names = True
+    built_up = None          # None: shade built-up land only when buildings aren't drawn
     options = []
 
     # -- what a Theme overrides
@@ -91,7 +92,7 @@ class PlanTheme:
             return ""
         layers = appr.layers(self.base)
         out = base_map(view, layers, appr.site.boundary, buildings=self.buildings and self.base == "study",
-                       paths=self.base_paths)
+                       paths=self.base_paths, built_up=self.built_up)
         if self.street_names:
             out += group("Street_names", road_labels(view, layers))
         return out
@@ -107,9 +108,12 @@ class PlanTheme:
         if self.base:
             appr.require_coverage(self.base, view.bounds)
         c = self.draw(appr, view, o)
-        focus_geom = c.focus if c.focus is not None else appr.study_area
-        focus = group("Spotlight", veil_outside(view, focus_geom, VEIL),
-                      study_area_edge(view, focus_geom) if c.focus is None else "")
+        if isinstance(c.focus, str):  # "none": no spotlight (shadow studies show the ground as it is)
+            focus = ""
+        else:
+            focus_geom = c.focus if c.focus is not None else appr.study_area
+            focus = group("Spotlight", veil_outside(view, focus_geom, VEIL),
+                          study_area_edge(view, focus_geom) if c.focus is None else "")
         rows = [(site_sample, "Site"), *c.key_rows]
         if c.focus is None:
             rows.append((study_area_sample, f"Study Area ({appr.study_distance} m)"))

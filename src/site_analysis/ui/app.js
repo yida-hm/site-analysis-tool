@@ -7,6 +7,7 @@ let map = null;
 let drawing = null;   // array of [lon, lat] while drawing
 let fittedFor = null; // site we last zoomed to
 let poller = null;
+let heightsShown = false;
 
 // ------------------------------------------------------------------ server calls
 async function api(path, opts = {}) {
@@ -52,6 +53,15 @@ function initMap() {
   map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
   map.on("load", () => {
     for (const id of ["study", "site", "draft"]) map.addSource(id, { type: "geojson", data: EMPTY });
+    map.addSource("buildings", { type: "geojson", data: EMPTY });
+    map.addLayer({ id: "buildings-fill", type: "fill", source: "buildings", layout: { visibility: "none" },
+      paint: { "fill-color": ["match", ["get", "source"], "estimated", "#F2B01E", "set", "#1A1A1A", "#6B6B66"],
+               "fill-opacity": 0.45 } });
+    map.addLayer({ id: "buildings-line", type: "line", source: "buildings", layout: { visibility: "none" },
+      paint: { "line-color": "#1A1A1A", "line-width": 0.6 } });
+    map.on("click", "buildings-fill", (e) => { if (!drawing) editHeight(e); });
+    map.on("mouseenter", "buildings-fill", () => { if (!drawing) map.getCanvas().style.cursor = "pointer"; });
+    map.on("mouseleave", "buildings-fill", () => { if (!drawing) map.getCanvas().style.cursor = ""; });
     map.addLayer({ id: "study-line", type: "line", source: "study",
       paint: { "line-color": "#6B6B66", "line-width": 1.2, "line-dasharray": [3, 2] } });
     map.addLayer({ id: "site-fill", type: "fill", source: "site", paint: { "fill-color": SITE_RED, "fill-opacity": 0.12 } });
@@ -72,6 +82,36 @@ function initMap() {
     e.preventDefault();
     finishDrawing();
   });
+}
+
+// ------------------------------------------------------------------ building heights
+async function loadBuildings() {
+  const fc = await api("/api/buildings");
+  map.getSource("buildings").setData(fc);
+  $("heights-info").textContent = `${fc.features.length} buildings in the Study Area, ${fc.estimated} Estimated ` +
+    `(yellow). Click one to set its height.`;
+}
+function showHeights(on) {
+  if (!map.getLayer("buildings-fill")) return toast("The map is still loading. Try again in a moment.");
+  heightsShown = on;
+  for (const id of ["buildings-fill", "buildings-line"]) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+  $("heights-toggle").textContent = on ? "Hide" : "Show";
+  if (on) run(loadBuildings);
+}
+function editHeight(e) {
+  const p = e.features[0].properties;
+  const html = `<div class="popup-h"><b>${p.kind === "yes" ? "Building" : p.kind}</b>
+    <div class="muted">${p.height} m · ${p.source_label}</div>
+    <label>Height <input id="h-value" type="number" min="0.5" max="400" step="0.5" value="${p.height}"> m</label>
+    <div class="row"><button id="h-save" class="primary">Save</button>
+    ${p.source === "set" ? '<button id="h-reset">Use data</button>' : ""}</div></div>`;
+  const pop = new maplibregl.Popup({ closeButton: true }).setLngLat(e.lngLat).setHTML(html).addTo(map);
+  const save = (height) => run(async () => {
+    await post("/api/buildings/height", { id: p.id, height });
+    pop.remove(); await loadBuildings(); toast(height === null ? "Height back to the data." : `Height set to ${height} m.`);
+  });
+  $("h-save").onclick = () => save(Number($("h-value").value));
+  if ($("h-reset")) $("h-reset").onclick = () => save(null);
 }
 
 function showDraft() {
@@ -128,6 +168,10 @@ function render() {
   $("s-study").classList.toggle("disabled", !hasSite);
   $("s-context").classList.toggle("disabled", !hasSite);
   $("s-diagrams").classList.toggle("disabled", !hasContext);
+  $("s-data").classList.toggle("disabled", !hasContext);
+  const w = a && a.datasets && a.datasets.wind;
+  $("wind-info").textContent = w ? `${w.station || w.original}${w.period ? ", " + w.period : ""} · ${w.readings.toLocaleString("en-GB")} readings`
+    : "None yet. A Met Office MIDAS Open hourly file, or a CSV with direction and speed columns.";
 
   $("site-info").textContent = hasSite
     ? `${a.site_source === "drawn" ? "Drawn" : "Imported from " + a.site_source} · ${a.site_area_m2.toLocaleString("en-GB")} m²` : "";
@@ -212,6 +256,14 @@ function wire() {
     e.target.value = "";
     render(); toast(`Site imported from ${file.name}.`);
   });
+  $("wind-file").onchange = (e) => run(async () => {
+    const file = e.target.files[0];
+    if (!file) return;
+    state = await api("/api/wind/import", { method: "POST", headers: { "X-Filename": file.name, "Content-Type": "text/csv" }, body: await file.arrayBuffer() });
+    e.target.value = "";
+    render(); toast(`Wind data imported from ${file.name}.`);
+  });
+  $("heights-toggle").onclick = () => showHeights(!heightsShown);
   $("study").oninput = () => ($("study-out").textContent = `${$("study").value} m`);
   $("study").onchange = () => run(async () => { state = await post("/api/study", { distance: Number($("study").value) }); render(); });
   $("ctx-refresh").onclick = () => run(async () => {

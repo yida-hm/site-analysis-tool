@@ -13,7 +13,7 @@ from pathlib import Path
 
 from shapely.geometry import box, mapping, shape
 
-from . import context, frames, geo, isochrones, transport
+from . import context, frames, geo, heights, isochrones, transport, wind
 from .site import Site
 
 LOCATION_FETCH_FRAME = (320, 186)  # widest Frame, so any Location Frame is covered
@@ -196,6 +196,45 @@ class Appraisal:
             except isochrones.NoNetwork as exc:
                 raise NotReady(str(exc)) from None
         return self.cached("isochrones", make)
+
+    # ------------------------------------------------------------ buildings and climate
+    def heights(self):
+        """A Height for every building in the study context, best source first (see heights.py)."""
+        return self.cached("heights", lambda: heights.heights(self.layers("study"),
+                                                              self.data.get("height_overrides", {})))
+
+    def set_height(self, building_id, metres):
+        """The architect's height for one building, or None to go back to the data."""
+        o = self.data.setdefault("height_overrides", {})
+        if metres is None:
+            o.pop(building_id, None)
+        else:
+            metres = float(metres)
+            if not 0.5 <= metres <= 400:
+                raise ValueError("A building height must be between 0.5 m and 400 m.")
+            o[building_id] = round(metres, 2)
+        self._cache.clear()
+        self.save()
+
+    def lonlat(self):
+        return geo.from_bng(*self.require_site().boundary.centroid.coords[0])
+
+    def import_wind(self, content, filename):
+        text = content.decode("utf-8-sig", errors="replace") if isinstance(content, bytes) else content
+        rec = wind.parse(text, filename)  # raises WindProblem with a plain message
+        self.store_dataset("wind", f"wind-{Path(filename).stem or 'data'}.csv", text, source=rec.source,
+                           station=rec.station, period=rec.period, readings=int(len(rec.direction)),
+                           original=filename, keep_on_new_site=True)
+        return rec
+
+    def wind(self):
+        def make():
+            meta = self.dataset("wind")
+            if not meta:
+                raise NotReady("Import wind data first (Data step): a Met Office MIDAS Open hourly file, or a CSV "
+                               "with direction and speed columns.")
+            return wind.parse(self.dataset_path("wind").read_text(encoding="utf-8"), meta.get("original", ""))
+        return self.cached("wind", make)
 
     def covers(self, profile, bounds):
         extent = self.data["snapshots"].get(profile, {}).get("extent")
