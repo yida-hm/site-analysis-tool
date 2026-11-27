@@ -1,0 +1,35 @@
+[project]
+name = "site-analysis"
+version = "0.1.0"
+description = "Holmes Miller site analysis Diagrams for RIBA Stages 0-2"
+requires-python = ">=3.11"
+dependencies = [
+    "shapely>=2.0",
+    "pyproj>=3.6",
+    "ezdxf>=1.1",
+    "pymupdf>=1.24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+site-analysis = "site_analysis.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+site_analysis = ["ui/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "network: needs internet (PROJ grid download, Overpass)",
+    "slow: prints PDFs with headless Edge",
+]

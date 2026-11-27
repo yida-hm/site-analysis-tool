@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Site Analysis Tool</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<aside id="panel">
+  <header>
+    <div class="brand">Holmes Miller</div>
+    <h1>Site Analysis</h1>
+    <div id="version" class="muted"></div>
+  </header>
+
+  <section id="s-appraisal" class="step">
+    <h2><span>1</span>Appraisal</h2>
+    <div id="appr-current"></div>
+    <label>Name<input id="appr-name" placeholder="e.g. Charleston Academy" autocomplete="off"></label>
+    <label>Folder<input id="appr-folder" autocomplete="off"></label>
+    <div class="row">
+      <button id="appr-new" class="primary">New</button>
+      <button id="appr-open">Open</button>
+    </div>
+  </section>
+
+  <section id="s-site" class="step">
+    <h2><span>2</span>Site</h2>
+    <p class="muted">Draw the red line on the map, or import it from CAD (DXF in British National Grid), Google Earth (KML) or GeoJSON.</p>
+    <div class="row">
+      <button id="site-draw">Draw</button>
+      <label class="button">Import…<input id="site-file" type="file" accept=".dxf,.kml,.geojson,.json" hidden></label>
+    </div>
+    <div id="site-info" class="muted"></div>
+  </section>
+
+  <section id="s-study" class="step">
+    <h2><span>3</span>Study Area</h2>
+    <label>Distance around the Site <output id="study-out"></output>
+      <input id="study" type="range" min="100" max="1500" step="50">
+    </label>
+  </section>
+
+  <section id="s-context" class="step">
+    <h2><span>4</span>Context</h2>
+    <p class="muted">Fetches OpenStreetMap data around the Site and keeps a dated snapshot in the Appraisal, so Diagrams re-export identically later.</p>
+    <button id="ctx-refresh">Fetch context</button>
+    <div id="ctx-info" class="muted"></div>
+  </section>
+
+  <section id="s-diagrams" class="step">
+    <h2><span>5</span>Diagrams</h2>
+    <label>Diagram<select id="d-kind"></select></label>
+    <label>Frame<select id="d-frame"></select></label>
+    <label id="d-scale-wrap">Scale<select id="d-scale"></select></label>
+    <div class="row">
+      <button id="d-preview">Preview</button>
+      <button id="d-export" class="primary">Export</button>
+    </div>
+    <div id="d-info" class="muted"></div>
+  </section>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+</aside>
+
+<main>
+  <div id="map"></div>
+  <div id="draw-hint" hidden>Click to add corners · Double-click to finish · Esc to cancel</div>
+  <section id="preview" hidden>
+    <header><span id="preview-title"></span><button id="preview-close">Close</button></header>
+    <div id="preview-body"></div>
+  </section>
+</main>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="/ui/app.js"></script>
+</body>
+</html>

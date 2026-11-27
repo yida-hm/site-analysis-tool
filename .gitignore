@@ -1,0 +1,25 @@
+# Reference reports (large client PDFs) stay out of version control
+Reference/
+
+# Fetched data and generated output
+prototypes/*/data/
+*.html.tmp
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Python environment lives outside OneDrive (%LOCALAPPDATA%\SiteAnalysisTool\venv)
+.venv/
+venv/
+
+# Local configuration (imagery API keys etc.)
+config.local.json
+
+# Packaging artefacts
+*.egg-info/
+build/
+dist/
+
+# Machine-specific launch config and generated review pages
+.claude/launch.json
+docs/house-style/*.html
