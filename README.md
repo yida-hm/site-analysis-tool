@@ -3,15 +3,14 @@
 A Holmes Miller in-house tool that makes site analysis Diagrams for RIBA Stages 0–2. Every Diagram has to be technically accurate and look good enough to present. It runs as a small web app on your own machine.
 
 - What the words mean: [CONTEXT.md](CONTEXT.md)
-- What v1 includes, and the build order: [docs/v1-scope.md](docs/v1-scope.md)
 - Decisions and why we made them: [docs/adr](docs/adr)
-- House Style v1 (signed off): [docs/house-style/house-style-draft-02.pdf](docs/house-style/house-style-draft-02.pdf)
+- House Style v1: the colours, line weights and type every Diagram uses are in [src/site_analysis/style.py](src/site_analysis/style.py)
 
 ## Set up (once)
 
 You need Python 3.12 and Microsoft Edge. Edge prints the PDFs and comes with Windows. HK Grotesk Pro must be installed, as it is on HM machines.
 
-Get the code from GitHub (a private repository: ask its owner to add you), then work in that folder:
+Get the code from GitHub, then work in that folder:
 
 ```powershell
 git clone https://github.com/yida-hm/site-analysis-tool.git

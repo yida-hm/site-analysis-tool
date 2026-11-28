@@ -1,6 +1,11 @@
 # Reference reports (large client PDFs) stay out of version control
 Reference/
 
+# Holmes Miller internal material: kept on HM's drives, not in the public repository
+docs/house-style/
+docs/v1-scope.md
+prototypes/
+
 # Fetched data and generated output
 prototypes/*/data/
 *.html.tmp

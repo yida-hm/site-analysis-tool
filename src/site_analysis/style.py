@@ -1,4 +1,4 @@
-"""House Style v1, signed off 2026-11-27 as draft 02 (docs/house-style/house-style-draft-02.pdf).
+"""House Style v1, signed off 2026-11-27.
 
 This module is the single source of truth for colour, line weight and type. Diagrams never pick
 their own colours: hue encodes the Theme, the mark encodes the meaning.
