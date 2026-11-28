@@ -68,9 +68,11 @@ function initMap() {
     map.addSource("annotations", { type: "geojson", data: EMPTY });
     map.addLayer({ id: "ann-fill", type: "fill", source: "annotations", filter: ["==", "$type", "Polygon"],
       paint: { "fill-color": ["get", "hue"], "fill-opacity": ["case", ["==", ["get", "meaning"], "constraint"], 0.28, 0.16] } });
-    map.addLayer({ id: "ann-line", type: "line", source: "annotations",
-      paint: { "line-color": ["get", "hue"], "line-width": 2.2,
-               "line-dasharray": ["case", ["==", ["get", "tool"], "desire"], ["literal", [2, 1]], ["literal", [1, 0]]] } });
+    // MapLibre can't vary a dash pattern by feature, so Desire Lines (dashed) get their own layer
+    map.addLayer({ id: "ann-line", type: "line", source: "annotations", filter: ["!=", ["get", "tool"], "desire"],
+      paint: { "line-color": ["get", "hue"], "line-width": 2.2 } });
+    map.addLayer({ id: "ann-desire", type: "line", source: "annotations", filter: ["==", ["get", "tool"], "desire"],
+      paint: { "line-color": ["get", "hue"], "line-width": 2.2, "line-dasharray": [2, 1] } });
     map.addLayer({ id: "ann-pt", type: "circle", source: "annotations", filter: ["==", "$type", "Point"],
       paint: { "circle-radius": 5, "circle-color": ["get", "hue"], "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } });
     map.addLayer({ id: "study-line", type: "line", source: "study",
@@ -202,8 +204,14 @@ function render() {
   $("s-diagrams").classList.toggle("disabled", !hasContext);
   $("s-data").classList.toggle("disabled", !hasContext);
   $("s-anim").classList.toggle("disabled", !hasContext);
+  const ds = (a && a.datasets) || {};
   $("s-notes").classList.toggle("disabled", !hasSite);
   setOptions($("sv-kind"), Object.keys(state.survey_kinds), (k) => state.survey_kinds[k]);
+  const hm = ds["historic"];
+  $("hist-info").textContent = hm ? `${hm.title}${hm.source === "nls" ? " (NLS)" : ""}` : "None yet. A map image with its world file (.jgw, .pgw, .tfw), in British National Grid.";
+  $("nls-licence").checked = !!state.nls_licence;
+  setOptions($("nls-series"), Object.keys(state.nls_series), (k) => state.nls_series[k]);
+  $("nls-series").disabled = $("nls-fetch").disabled = !state.nls_licence;
   $("sv-list").innerHTML = (a && a.surveys || []).map((s) => `<li><span class="grow">${s.name}<br><span class="muted">${state.survey_kinds[s.kind]}${s.consultant ? " · " + s.consultant : ""}${s.aligned ? " · aligned" : ""}</span></span>
     <button data-layers="${s.id}">Layers</button><button data-remove-survey="${s.id}" title="Remove">×</button></li>`).join("");
   if (!$("ann-tools").children.length) {
@@ -216,7 +224,6 @@ function render() {
     <span class="grow">${f.properties.label}${f.properties.meaning ? " · " + f.properties.meaning : ""}${f.properties.text ? " · " + f.properties.text : ""}</span>
     <button data-remove-ann="${f.properties.id}" title="Remove">×</button></li>`).join("");
   if (map && map.getSource("annotations")) map.getSource("annotations").setData(a ? a.annotations : EMPTY);
-  const ds = (a && a.datasets) || {};
   const t = ds["terrain-import"] || ds["terrain"];
   $("terrain-info").textContent = ds["terrain-import"] ? `Imported from ${ds["terrain-import"].original}, ${ds["terrain-import"].cell} m grid`
     : ds["terrain"] ? `Terrain Tiles, ${ds["terrain"].cell} m grid, approximate (±5 m). Import LiDAR or OS Terrain 50 (.asc) for better.`
@@ -246,7 +253,8 @@ function render() {
 
   const specs = Object.fromEntries(state.diagram_specs.map((s) => [s.kind, s]));
   setOptions($("d-kind"), state.diagram_specs.map((s) => s.kind), (v) => specs[v].label);
-  setOptions($("d-frame"), state.frames, (v) => v[0].toUpperCase() + v.slice(1));
+  const dspec = specs[$("d-kind").value];
+  setOptions($("d-frame"), (dspec && dspec.frames) || state.frames, (v) => v === "four-up" ? "4-up strip" : v[0].toUpperCase() + v.slice(1));
   renderOptions(specs[$("d-kind").value]);
   $("d-info").innerHTML = a && a.exports.length ? `${a.exports.length} files in exports · <a href="#" id="open-exports">Open folder</a>` : "";
   if ($("open-exports")) $("open-exports").onclick = (e) => { e.preventDefault(); run(() => post("/api/open-exports")); };
@@ -408,6 +416,24 @@ function wire() {
     render(); toast(`Ground levels imported from ${file.name}.`);
   });
   $("a-kind").onchange = render;
+  $("hist-file").onchange = (e) => run(async () => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    const img = files.find((f) => /\.(jpe?g|png|tiff?)$/i.test(f.name));
+    const wld = files.find((f) => /\.(jgw|pgw|tfw|wld)$/i.test(f.name));
+    if (!img || !wld) return toast("Choose the map image and its world file together (hold Ctrl to pick both).", true);
+    state = await api("/api/historic/import", { method: "POST", body: await img.arrayBuffer(),
+      headers: { "X-Filename": encodeURIComponent(img.name), "X-World": encodeURIComponent(await wld.text()),
+                 "X-Title": encodeURIComponent($("hist-title").value), "Content-Type": "application/octet-stream" } });
+    render(); toast(`Historic map imported from ${img.name}.`);
+  });
+  $("nls-licence").onchange = () => run(async () => {
+    state = await post("/api/settings", { nls_licence: $("nls-licence").checked }); render();
+  });
+  $("nls-fetch").onclick = () => run(async () => {
+    toast("Fetching NLS map tiles…");
+    state = await post("/api/historic/fetch", { series: $("nls-series").value }); render(); toast("Historic map fetched.");
+  });
   $("ann-tools").onclick = (e) => {
     const tool = e.target.dataset.tool;
     if (!tool) return;

@@ -55,6 +55,8 @@ Your browser opens at http://127.0.0.1:8765. Then work through the steps in the 
 | Constraints | Constraint Zones, Survey utilities and tree root areas, and ground steeper than 1 in 12 | Annotations, Surveys, ground levels |
 | Constraints & Opportunities | The synthesis plan: Annotations, the sun path and the prevailing wind, within three Themes | Annotations, NOAA, wind |
 | Surveys | Imported Survey drawings, each CAD layer shown as its Theme | Surveys |
+| Historic mapping | An old OS map under the Site | A map image you hold, or NLS tiles (licence needed) |
+| 4-up | Access, Topography, Environmental and Solar on the site model, four Single Frames across the grid | all of the above |
 
 **Animations** (MP4, 1920 × 1080): the shadows of a day, an orbit of the massing model, and the Themes arriving on the plan in turn.
 
@@ -73,6 +75,12 @@ Import Topographic, Tree and Utility Surveys as DXF, or DWG if the free ODA File
 A drawing in British National Grid is placed as it is. A drawing on a local grid, or in millimetres, is placed with two points: click two corners on the drawing, then the same two places on the map. The scale snaps to true (1, or 1:1000 for millimetres).
 
 Each CAD layer is shown as a Theme, as base drawing, or hidden. The tool suggests a Theme from the layer's name, and remembers your choices for each surveyor. A Topographic Survey's spot levels replace the ground levels inside the Site.
+
+## Historic maps
+
+Import a historic map you hold (from a reseller, for example) as an image with its world file (.jgw, .pgw or .tfw), in British National Grid: pick both files together.
+
+The National Library of Scotland's georeferenced OS maps can be fetched as tiles too, but only once HM holds an NLS licence for commercial use (about £200 a year for light use; maps@nls.uk). Tick the box in the Data step when it does. The setting is kept in `%USERPROFILE%\.site-analysis\settings.json`.
 
 ## An Appraisal on disk
 
@@ -106,4 +114,4 @@ Tests marked `network` need internet. Tests marked `slow` print PDFs with Edge.
 
 ## Data credits
 
-Context data is © OpenStreetMap contributors, under the Open Database Licence. Stops are from NaPTAN (Department for Transport, Open Government Licence). Every Diagram credits its data in its Source Line.
+Context data is © OpenStreetMap contributors, under the Open Database Licence. Stops are from NaPTAN (Department for Transport, Open Government Licence). Ground levels without an import come from Terrain Tiles on AWS Open Data (EU-DEM, SRTM, Environment Agency LiDAR). Every Diagram credits its data in its Source Line.

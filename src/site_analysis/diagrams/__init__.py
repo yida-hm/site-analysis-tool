@@ -1,7 +1,8 @@
 """Every Diagram the tool makes, with the options the app offers for each."""
 from dataclasses import dataclass, field
 
-from . import climate, figure_ground, location, movement, synthesis, three_d, topography
+from . import climate, figure_ground, location, movement, pages, synthesis, three_d, topography
+from ..frames import FRAMES
 from .plan import Option
 
 
@@ -12,9 +13,10 @@ class Spec:
     build: object             # build(appr, frame="full", **options) -> Diagram
     options: list = field(default_factory=list)
     group: str = "Plan"       # Plan | 3D | Page
+    frames: list = field(default_factory=lambda: [f for f in FRAMES if f != "four-up"])
 
     def describe(self):
-        return {"kind": self.kind, "label": self.label, "group": self.group,
+        return {"kind": self.kind, "label": self.label, "group": self.group, "frames": self.frames,
                 "options": [o.describe() for o in self.options]}
 
     def resolve(self, opts):
@@ -32,9 +34,12 @@ def _location(appr, frame="full", scale="25000"):
     return location.build(appr, frame=frame, scale=int(scale))
 
 
-def _theme(cls, group="Plan"):
+def _theme(cls, group="Plan", frames=None):
     t = cls()
-    return Spec(t.kind, t.title, t.build, t.options, group)
+    spec = Spec(t.kind, t.title, t.build, t.options, group)
+    if frames:
+        spec.frames = frames
+    return spec
 
 
 SPECS = [
@@ -55,6 +60,8 @@ SPECS = [
     _theme(three_d.Massing, "3D"),
     _theme(three_d.Perspective, "3D"),
     _theme(three_d.Exploded, "3D"),
+    _theme(pages.Historic, "Historic"),  # needs a historic map, so not part of the every-Diagram checks
+    _theme(pages.FourUp, "Page", frames=["four-up"]),
 ]
 BY_KIND = {s.kind: s for s in SPECS}
 BUILDERS = {s.kind: s.build for s in SPECS}

@@ -17,7 +17,7 @@ import numpy as np
 import shapely
 from shapely.geometry import box, mapping, shape
 
-from . import context, frames, geo, heights, isochrones, surveys, terrain, transport, wind
+from . import context, frames, geo, heights, historic, isochrones, surveys, terrain, transport, wind
 from .site import Site
 
 LOCATION_FETCH_FRAME = (320, 186)  # widest Frame, so any Location Frame is covered
@@ -277,6 +277,31 @@ class Appraisal:
     def survey_features(self, sid):
         return self.cached(("survey", sid), lambda: json.loads(
             (self.folder / "surveys" / f"{sid}.geojson").read_text(encoding="utf-8")))
+
+    # ------------------------------------------------------------ historic mapping
+    def import_historic(self, image, world_text, title, credit="", filename="map"):
+        m = historic.from_image(image, world_text, title, credit)
+        self.store_dataset("historic", f"historic-{historic.slug(m.title)}.npz", historic.to_bytes(m),
+                           title=m.title, credit=m.credit, source="import", original=filename,
+                           keep_on_new_site=True)
+        return m
+
+    def fetch_historic(self, series):
+        bounds = self.require_site().boundary.buffer(MOVEMENT_REACH_M / 3).envelope.bounds
+        m = historic.fetch_nls(series, bounds)
+        self.store_dataset("historic", f"historic-{series}-{date.today().isoformat()}.npz", historic.to_bytes(m),
+                           title=m.title, credit=m.credit, source="nls", series=series,
+                           retrieved=date.today().isoformat())
+        return m
+
+    def historic_map(self):
+        def make():
+            meta = self.dataset("historic")
+            if not meta:
+                raise NotReady("No historic map yet. Import a georeferenced map image in the Data step, or fetch "
+                               "NLS tiles once HM holds an NLS licence.")
+            return historic.from_bytes(self.dataset_path("historic").read_bytes(), meta["title"], meta["credit"])
+        return self.cached("historic", make)
 
     # ------------------------------------------------------------ annotations
     def annotations(self):

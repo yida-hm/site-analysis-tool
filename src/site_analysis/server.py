@@ -17,7 +17,7 @@ from shapely.geometry import mapping, shape
 
 import numpy as np
 
-from . import __version__, animate, appraisal, context, export, geo, heights, site, surveys, terrain, wind
+from . import __version__, animate, appraisal, context, export, geo, heights, historic, site, surveys, terrain, wind
 from .style import THEMES
 from . import diagrams
 from .diagrams import SPECS
@@ -28,6 +28,7 @@ HOST, PORT = "127.0.0.1", 8765
 ALLOWED_ORIGINS = {f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"}
 USER_FACING = (appraisal.NotReady, appraisal.AppraisalExists, site.ImportProblem, context.FetchProblem,
                export.ExportProblem, wind.WindProblem, terrain.TerrainProblem, animate.AnimationProblem,
+               historic.HistoricProblem,
                FileNotFoundError, ValueError)
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
@@ -52,7 +53,8 @@ def summary():
            "location_scales": list(LOCATION_SCALES), "job": State.job, "appraisal": None,
            "default_folder": str(Path.home() / "Documents" / "Site Appraisals"),
            "themes": [{"key": k, "name": t.name, "hue": t.hue} for k, t in THEMES.items() if k != "site"],
-           "survey_kinds": surveys.KINDS, "annotation_tools": appraisal.ANNOTATION_TOOLS}
+           "survey_kinds": surveys.KINDS, "annotation_tools": appraisal.ANNOTATION_TOOLS,
+           "nls_licence": historic.nls_allowed(), "nls_series": {k: v[0] for k, v in historic.NLS_SERIES.items()}}
     if a is None:
         return out
     s = a.site
@@ -169,7 +171,8 @@ class Handler(BaseHTTPRequestHandler):
                   "/api/animate": self._animation, "/api/survey/import": self._survey_import,
                   "/api/align": self._align, "/api/survey/mapping": self._survey_mapping,
                   "/api/survey/remove": self._survey_remove, "/api/annotation/add": self._annotation_add,
-                  "/api/annotation/remove": self._annotation_remove}
+                  "/api/annotation/remove": self._annotation_remove, "/api/historic/import": self._historic_import,
+                  "/api/historic/fetch": self._historic_fetch, "/api/settings": self._settings}
         fn = routes.get(urlparse(self.path).path)
         if fn is None:
             return self._send(404, {"error": "Not found"})
@@ -277,6 +280,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def _survey_remove(self):
         self._need().remove_survey(self._json().get("id", ""))
+        self._send(200, summary())
+
+    def _historic_import(self):
+        name = os.path.basename(unquote(self.headers.get("X-Filename", "map")))
+        world = unquote(self.headers.get("X-World", ""))
+        title = unquote(self.headers.get("X-Title", "")).strip() or os.path.splitext(name)[0]
+        credit = unquote(self.headers.get("X-Credit", "")).strip()
+        self._need().import_historic(self._body(), world, title, credit, name)
+        self._send(200, summary())
+
+    def _historic_fetch(self):
+        self._need().fetch_historic(self._json().get("series", ""))
+        self._send(200, summary())
+
+    def _settings(self):
+        req = self._json()
+        allowed = {k: v for k, v in req.items() if k in ("nls_licence", "maptiler_key")}
+        historic.save_settings(allowed)
         self._send(200, summary())
 
     def _annotation_add(self):

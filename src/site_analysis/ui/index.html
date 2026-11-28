@@ -68,6 +68,16 @@
     </div>
     <ul id="sv-list" class="items"></ul>
     <div class="data-row">
+      <div><b>Historic map</b><div id="hist-info" class="muted"></div>
+        <input id="hist-title" placeholder="Title, e.g. OS 25-inch, 1904"></div>
+      <label class="button">Import…<input id="hist-file" type="file" accept=".jpg,.jpeg,.png,.tif,.tiff,.jgw,.pgw,.tfw,.wld" multiple hidden></label>
+    </div>
+    <div class="data-row nls">
+      <div><label class="check"><input id="nls-licence" type="checkbox"> HM holds an NLS georeferenced-maps licence</label>
+        <div class="muted">NLS map tiles need one for commercial use (£200 a year, maps@nls.uk).</div>
+        <div class="row"><select id="nls-series"></select><button id="nls-fetch">Fetch</button></div></div>
+    </div>
+    <div class="data-row">
       <div><b>Building heights</b><div id="heights-info" class="muted">Check and set heights on the map.</div></div>
       <button id="heights-toggle">Show</button>
     </div>

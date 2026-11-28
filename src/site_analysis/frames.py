@@ -6,6 +6,7 @@ FRAMES = {  # (width, height) in mm
     "half-short": (198, 143),
     "single": (97, 83),
     "16:9": (320, 180),
+    "four-up": (400, 92),  # the 4-up page: four Single Frames across the four columns, with a Source Line
 }
 
 PLAN_SCALES = (500, 1250, 2500, 5000, 10000)
