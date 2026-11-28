@@ -17,7 +17,8 @@ from shapely.geometry import mapping, shape
 
 import numpy as np
 
-from . import __version__, animate, appraisal, context, export, geo, heights, historic, site, surveys, terrain, wind
+from . import (__version__, animate, appraisal, context, export, geo, heights, historic, models3d, site, style, surveys,
+               terrain, wind)
 from .style import THEMES
 from . import diagrams
 from .diagrams import SPECS
@@ -54,7 +55,8 @@ def summary():
            "default_folder": str(Path.home() / "Documents" / "Site Appraisals"),
            "themes": [{"key": k, "name": t.name, "hue": t.hue} for k, t in THEMES.items() if k != "site"],
            "survey_kinds": surveys.KINDS, "annotation_tools": appraisal.ANNOTATION_TOOLS,
-           "nls_licence": historic.nls_allowed(), "nls_series": {k: v[0] for k, v in historic.NLS_SERIES.items()}}
+           "nls_licence": historic.nls_allowed(), "nls_series": {k: v[0] for k, v in historic.NLS_SERIES.items()},
+           "outline_styles": {k: o.label for k, o in style.OUTLINES.items()}, "model_roles": models3d.ROLES}
     if a is None:
         return out
     s = a.site
@@ -69,8 +71,22 @@ def summary():
         "surveys": [{k: r[k] for k in ("id", "name", "kind", "consultant", "aligned")} | {"layers": len(r["layers"])}
                     for r in a.surveys()],
         "annotations": _annotations_wgs84(a),
+        "outlines": a.outlines.key,
+        "models": [{k: r[k] for k in ("id", "name", "role", "triangles", "aligned")} for r in a.models()],
+        "model_footprints": _model_footprints(a),
     }
     return out
+
+
+def _model_footprints(a):
+    """Imported models' footprints on the map, so a placement can be checked by eye."""
+    feats = []
+    if a.models():
+        for m in a.placed_models():
+            if not m.footprint.is_empty:
+                feats.append({"type": "Feature", "geometry": _wgs84(m.footprint.simplify(0.2)),
+                              "properties": {"role": m.rec["role"], "name": m.rec["name"]}})
+    return {"type": "FeatureCollection", "features": feats}
 
 
 def _annotations_wgs84(a):
@@ -172,7 +188,9 @@ class Handler(BaseHTTPRequestHandler):
                   "/api/align": self._align, "/api/survey/mapping": self._survey_mapping,
                   "/api/survey/remove": self._survey_remove, "/api/annotation/add": self._annotation_add,
                   "/api/annotation/remove": self._annotation_remove, "/api/historic/import": self._historic_import,
-                  "/api/historic/fetch": self._historic_fetch, "/api/settings": self._settings}
+                  "/api/historic/fetch": self._historic_fetch, "/api/settings": self._settings,
+                  "/api/style": self._style, "/api/model/import": self._model_import,
+                  "/api/model/role": self._model_role, "/api/model/remove": self._model_remove}
         fn = routes.get(urlparse(self.path).path)
         if fn is None:
             return self._send(404, {"error": "Not found"})
@@ -219,10 +237,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, summary())
 
     # -------------------------------------------------------- surveys and alignment
-    def _pend(self, drawing, purpose, filename, kind="", consultant="", original=b""):
+    def _pend(self, drawing, purpose, filename, kind="", consultant="", original=b"", **extra):
         pid = uuid.uuid4().hex[:10]
         State.pending[pid] = {"drawing": drawing, "purpose": purpose, "filename": filename, "kind": kind,
-                              "consultant": consultant, "original": original}
+                              "consultant": consultant, "original": original, **extra}
         return {"needs_alignment": True, "pending": pid, "name": filename, "units": drawing.units,
                 "svg": surveys.preview_svg(drawing)}
 
@@ -257,6 +275,8 @@ class Handler(BaseHTTPRequestHandler):
         if p["purpose"] == "site":
             poly = site._validated(affine_transform(d.items[0].geom, params))
             a.set_site(poly, source=f"{p['filename']} (aligned with two points)")
+        elif p["purpose"] == "model":
+            a.add_model(p["mesh"], params, p["role"], p["filename"], p["original"])
         else:
             a.add_survey(d, params, p["kind"], p["consultant"], p["filename"], p["original"])
         State.pending.pop(req["pending"], None)
@@ -265,6 +285,35 @@ class Handler(BaseHTTPRequestHandler):
         out["aligned"] = {"scale": round(math.hypot(params[0], params[2]), 6),
                           "turn": round(math.degrees(math.atan2(params[2], params[0])), 2)}
         self._send(200, out)
+
+    # -------------------------------------------------------- 3D models and building outlines
+    def _model_import(self):
+        a = self._need()
+        a.require_site()
+        name = os.path.basename(unquote(self.headers.get("X-Filename", "model.dae")))
+        role = self.headers.get("X-Role", "proposal")
+        if role not in models3d.ROLES:
+            raise ValueError(f"Unknown model role: {role}")
+        body = self._body()
+        mesh = models3d.read(body, name)
+        if mesh.georef:
+            a.add_model(mesh, None, role, name, body)
+            return self._send(200, summary())
+        self._send(200, self._pend(models3d.plan_drawing(mesh, name), "model", name, original=body, mesh=mesh,
+                                   role=role))
+
+    def _model_role(self):
+        req = self._json()
+        self._need().set_model_role(req.get("id", ""), req.get("role", ""))
+        self._send(200, summary())
+
+    def _model_remove(self):
+        self._need().remove_model(self._json().get("id", ""))
+        self._send(200, summary())
+
+    def _style(self):
+        self._need().set_outlines(self._json().get("outlines", ""))
+        self._send(200, summary())
 
     def _survey_get(self, sid):
         rec = self._need().survey(sid)

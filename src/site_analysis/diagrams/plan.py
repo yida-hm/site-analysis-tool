@@ -11,7 +11,7 @@ from ..appraisal import NotReady
 from ..frames import FRAMES, PLAN_SCALES, fit_scale
 from ..render.svg import MapView, document, group, key_size, source_line, veil_outside
 from ..style import VEIL
-from .common import (Diagram, base_map, defs, furniture, road_labels, site_outline, site_sample, source_sentence,
+from .common import (Diagram, base_map, styled, defs, furniture, road_labels, site_outline, site_sample, source_sentence,
                      study_area_edge, study_area_sample)
 
 
@@ -92,7 +92,7 @@ class PlanTheme:
             return ""
         layers = appr.layers(self.base)
         out = base_map(view, layers, appr.site.boundary, buildings=self.buildings and self.base == "study",
-                       paths=self.base_paths, built_up=self.built_up)
+                       paths=self.base_paths, built_up=self.built_up, **styled(appr))
         if self.street_names:
             out += group("Street_names", road_labels(view, layers))
         return out

@@ -70,3 +70,6 @@ label.check { display: flex; gap: 6px; align-items: center; color: var(--ink); f
 #hist-title { font-size: 12px; padding: 5px 6px; }
 .nls .row select { margin-top: 6px; font-size: 12px; padding: 5px 6px; }
 #preview-notes { flex: 1; margin: 0 16px; color: #B3261E; font-size: 12px; }
+
+#model-list select { width: auto; font-size: 12px; padding: 3px 4px; margin: 0; }
+#model-list li span.grow { min-width: 0; overflow-wrap: anywhere; }

@@ -192,10 +192,11 @@ def solar_overlay(appr, info, clip):
     layers = appr.layers("study")
     hs = appr.heights()
     sel = [(b, h.metres) for b, h in zip(layers.buildings, hs) if b.intersects(clip)]
-    shade = shadows.cast([b for b, _ in sel], [h for _, h in sel], sun, lon, lat)
-    if shade is not None and sel:
+    shade = shadows.cast([b for b, _ in sel], [h for _, h in sel], sun, lon, lat, extra=appr.model_triangles())
+    covers = [b for b, _ in sel] + [g for _, g in appr.model_footprints()]
+    if shade is not None and covers:
         import shapely
-        roofs = shapely.union_all(np.array([b for b, _ in sel], dtype=object))
+        roofs = shapely.union_all(np.array(covers, dtype=object))
         for p in _parts(shade.intersection(clip).difference(roofs)):
             ring = densify(p.exterior.coords, 6)
             faces.append(Face([np.column_stack([ring, info["z_of"](ring[:, 0], ring[:, 1]) + 0.3])], INK, opacity=0.18,

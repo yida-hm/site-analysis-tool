@@ -68,6 +68,12 @@
     </div>
     <ul id="sv-list" class="items"></ul>
     <div class="data-row">
+      <div><b>3D models</b><div class="muted">SketchUp: File › Export › 3D Model as COLLADA (.dae), or Google Earth (.kmz) if it has its location. Revit: export IFC. 3DS, OBJ and STL too.</div>
+        <div class="row"><select id="model-role"></select></div></div>
+      <label class="button">Import…<input id="model-file" type="file" accept=".dae,.kmz,.ifc,.3ds,.obj,.stl,.skp,.rvt" hidden></label>
+    </div>
+    <ul id="model-list" class="items"></ul>
+    <div class="data-row">
       <div><b>Historic map</b><div id="hist-info" class="muted"></div>
         <input id="hist-title" placeholder="Title, e.g. OS 25-inch, 1904"></div>
       <label class="button">Import…<input id="hist-file" type="file" accept=".jpg,.jpeg,.png,.tif,.tiff,.jgw,.pgw,.tfw,.wld" multiple hidden></label>
@@ -99,6 +105,7 @@
     <h2><span>7</span>Diagrams</h2>
     <label>Diagram<select id="d-kind"></select></label>
     <label>Frame<select id="d-frame"></select></label>
+    <label>Building outlines<select id="d-outlines"></select></label>
     <div id="d-options"></div>
     <div class="row">
       <button id="d-preview">Preview</button>

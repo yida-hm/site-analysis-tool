@@ -3,6 +3,7 @@ import math
 
 import contourpy
 import numpy as np
+import shapely
 from shapely.geometry import Polygon
 
 from .. import heights as heights_mod
@@ -12,7 +13,7 @@ from ..frames import FRAMES, PLAN_SCALES, fit_scale
 from ..render.svg import (MapView, document, group, key, north_point, scale_bar, source_line, text,
                           text_width_mm, veil_outside)
 from ..style import INK, INK_2, LINE, PAPER, THEMES, VEIL
-from .common import (Diagram, arrow_head, base_map, building_sample, buildings_svg, defs, key_inline, line_sample,
+from .common import (Diagram, arrow_head, base_map, styled, building_sample, buildings_svg, defs, key_inline, line_sample,
                      site_outline, site_sample, source_sentence, study_area_edge, study_area_sample, tint_sample)
 from .plan import Content, Option, PlanTheme
 
@@ -39,13 +40,13 @@ def shadow_layers(appr, view, sun):
     hs = appr.heights()
     if not sun.up:
         return [f'<rect x="0" y="0" width="{view.w}" height="{view.h}" fill="{SHADOW[0]}" fill-opacity="{SHADOW[1]}"/>',
-                buildings_svg(view, layers.buildings, appr.site.boundary)]
+                buildings_svg(view, layers.buildings, appr.site.boundary, **styled(appr))]
     reach = view.bounds.buffer(shadows.MAX_SHADOW_M)
     sel = [(b, h.metres) for b, h in zip(layers.buildings, hs) if b.intersects(reach)]
-    shade = shadows.cast([b for b, _ in sel], [h for _, h in sel], sun, lon, lat)
+    shade = shadows.cast([b for b, _ in sel], [h for _, h in sel], sun, lon, lat, extra=appr.model_triangles())
     shade = shade.intersection(view.bounds.buffer(view.mpm * 5)) if shade is not None else shade
     return [f'<g id="Shadows"><path d="{view.d(shade)}" fill="{SHADOW[0]}" fill-opacity="{SHADOW[1]}" '
-            f'fill-rule="nonzero"/></g>', buildings_svg(view, layers.buildings, appr.site.boundary)]
+            f'fill-rule="nonzero"/></g>', buildings_svg(view, layers.buildings, appr.site.boundary, **styled(appr))]
 
 
 def sun_dial(x, y, sun, lon, lat, r=4.5):
@@ -219,8 +220,11 @@ class SunHours(PlanTheme):
         b = tuple(round(v) for v in within.intersection(view.bounds).bounds)
         layers = appr.layers("study")
         hs = [hh.metres for hh in appr.heights()]
+        fps = [g for _, g in appr.model_footprints()]
+        roofs = shapely.union_all(fps) if fps else None
         return appr.cached(("sun-hours", o["date"], b, cell), lambda: shadows.sun_hours(
-            layers.buildings, hs, b, day, lat, lon, cell=cell, within=within))
+            layers.buildings, hs, b, day, lat, lon, cell=cell, within=within, extra=appr.model_triangles(),
+            extra_roofs=roofs))
 
     def draw(self, appr, view, o):
         xs, ys, hours = self.grid(appr, view, o)
@@ -238,7 +242,7 @@ class SunHours(PlanTheme):
                   f'<path d="{view.d(within)}" fill="none" stroke="{INK_2}" stroke-width="0.2" '
                   f'stroke-dasharray="0.9 0.6"/>',
                   f'<path d="{two}" fill="none" stroke="{SUN}" stroke-width="0.5" stroke-linejoin="round"/>',
-                  buildings_svg(view, appr.layers("study").buildings, appr.site.boundary)]
+                  buildings_svg(view, appr.layers("study").buildings, appr.site.boundary, **styled(appr))]
         site = appr.site.boundary
         share = shadows.share_with_sun(xs, ys, hours, site)
         label = _date_label(o["date"])
@@ -362,7 +366,7 @@ class WindRose:
         map_key = key(4, 4, [(site_sample, "Site"), (study_area_sample, f"Study Area ({appr.study_distance} m)"),
                              (arrow_sample, "Prevailing wind")],
                       sections=[("", ["Arrow width shows how often", "the wind comes from there"])])
-        map_body = [base_map(view, appr.layers("study"), site.boundary),
+        map_body = [base_map(view, appr.layers("study"), site.boundary, **styled(appr)),
                     veil_outside(view, area, VEIL), study_area_edge(view, area),
                     site_outline(view, site.boundary), group("Prevailing_wind", *arrows), map_key,
                     north_point(mw - 7.5, 7.5), scale_bar(6, mh - 4.5, scale)]

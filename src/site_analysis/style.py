@@ -78,3 +78,33 @@ TYPE = {  # (pt, weight)
     "place_major": (9, 600),
     "minor": (6, 400),
 }
+
+
+# ---------------------------------------------------------------- building outlines (an Appraisal-wide choice)
+
+@dataclass(frozen=True)
+class Outlines:
+    key: str
+    label: str
+    edge: str              # plans: building outline
+    edge_w: float
+    site_edge: str         # plans: buildings on the Site
+    site_edge_w: float
+    fill3: str             # 3D: building colour, before shading
+    site_fill3: str
+    edge3: str             # 3D: every edge (None: a shade darker than the face)
+    edge3_w: float
+    profile3: tuple        # 3D: (colour, mm) round each building as seen, or None
+    site_profile3: tuple
+    proposal_profile3: tuple
+    proposal_edge: str     # plans: an imported Proposal's footprint
+    proposal_edge_w: float
+
+
+OUTLINES = {
+    "fine": Outlines("fine", "Fine (House Style)", BUILDING_EDGE, LINE["building"], BUILDING_EDGE, LINE["building"],
+                     BUILDING, BUILDING_SITE, None, 0.06, None, None, (INK, 0.35), INK, 0.3),
+    "bold": Outlines("bold", "Bold (as the Charleston report)", "#5C5C57", 0.13, INK, 0.45,
+                     "#F6F6F3", "#C9C9C3", INK, 0.07, (INK, 0.16), (INK, 0.5), (INK, 0.55), INK, 0.5),
+}
+PROPOSAL = "#FFFFFF"   # an imported Proposal model: white, held by its outline

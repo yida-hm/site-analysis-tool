@@ -65,6 +65,10 @@ function initMap() {
     map.on("click", "buildings-fill", (e) => { if (!drawing) editHeight(e); });
     map.on("mouseenter", "buildings-fill", () => { if (!drawing) map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", "buildings-fill", () => { if (!drawing) map.getCanvas().style.cursor = ""; });
+    map.addSource("models", { type: "geojson", data: EMPTY });
+    map.addLayer({ id: "models-fill", type: "fill", source: "models",
+      paint: { "fill-color": ["case", ["==", ["get", "role"], "proposal"], "#FFFFFF", "#DEDED9"], "fill-opacity": 0.9 } });
+    map.addLayer({ id: "models-line", type: "line", source: "models", paint: { "line-color": "#1A1A1A", "line-width": 1.6 } });
     map.addSource("annotations", { type: "geojson", data: EMPTY });
     map.addLayer({ id: "ann-fill", type: "fill", source: "annotations", filter: ["==", "$type", "Polygon"],
       paint: { "fill-color": ["get", "hue"], "fill-opacity": ["case", ["==", ["get", "meaning"], "constraint"], 0.28, 0.16] } });
@@ -212,6 +216,12 @@ function render() {
   $("nls-licence").checked = !!state.nls_licence;
   setOptions($("nls-series"), Object.keys(state.nls_series), (k) => state.nls_series[k]);
   $("nls-series").disabled = $("nls-fetch").disabled = !state.nls_licence;
+  setOptions($("model-role"), Object.keys(state.model_roles), (k) => `Import as ${state.model_roles[k]}`);
+  $("model-list").innerHTML = (a && a.models || []).map((m) => `<li><span class="grow">${m.name}<br><span class="muted">${m.triangles.toLocaleString("en-GB")} triangles${m.aligned ? " · aligned" : ""}</span></span>
+    <select data-model-role="${m.id}">${Object.entries(state.model_roles).map(([k, v]) => `<option value="${k}"${k === m.role ? " selected" : ""}>${v}</option>`).join("")}</select>
+    <button data-remove-model="${m.id}" title="Remove">×</button></li>`).join("");
+  setOptions($("d-outlines"), Object.keys(state.outline_styles), (k) => state.outline_styles[k]);
+  if (a) $("d-outlines").value = a.outlines;
   $("sv-list").innerHTML = (a && a.surveys || []).map((s) => `<li><span class="grow">${s.name}<br><span class="muted">${state.survey_kinds[s.kind]}${s.consultant ? " · " + s.consultant : ""}${s.aligned ? " · aligned" : ""}</span></span>
     <button data-layers="${s.id}">Layers</button><button data-remove-survey="${s.id}" title="Remove">×</button></li>`).join("");
   if (!$("ann-tools").children.length) {
@@ -224,6 +234,7 @@ function render() {
     <span class="grow">${f.properties.label}${f.properties.meaning ? " · " + f.properties.meaning : ""}${f.properties.text ? " · " + f.properties.text : ""}</span>
     <button data-remove-ann="${f.properties.id}" title="Remove">×</button></li>`).join("");
   if (map && map.getSource("annotations")) map.getSource("annotations").setData(a ? a.annotations : EMPTY);
+  if (map && map.getSource("models")) map.getSource("models").setData(a && a.model_footprints ? a.model_footprints : EMPTY);
   const t = ds["terrain-import"] || ds["terrain"];
   $("terrain-info").textContent = ds["terrain-import"] ? `Imported from ${ds["terrain-import"].original}, ${ds["terrain-import"].cell} m grid`
     : ds["terrain"] ? `Terrain Tiles, ${ds["terrain"].cell} m grid, approximate (±5 m). Import LiDAR or OS Terrain 50 (.asc) for better.`
@@ -454,6 +465,29 @@ function wire() {
       if (confirm("Remove this survey from the Appraisal?")) run(async () => { state = await post("/api/survey/remove", { id }); render(); });
     } else if (e.target.dataset.layers) run(() => editLayers(e.target.dataset.layers));
   };
+  $("model-list").onclick = (e) => {
+    const id = e.target.dataset.removeModel;
+    if (id && confirm("Remove this model from the Appraisal?")) run(async () => { state = await post("/api/model/remove", { id }); render(); });
+  };
+  $("model-list").onchange = (e) => {
+    const id = e.target.dataset.modelRole;
+    if (id) run(async () => { state = await post("/api/model/role", { id, role: e.target.value }); render(); });
+  };
+  $("model-file").onchange = (e) => run(async () => {
+    const file = e.target.files[0];
+    if (!file) return;
+    toast("Reading the model…");
+    const res = await api("/api/model/import", { method: "POST", body: await file.arrayBuffer(),
+      headers: { "X-Filename": encodeURIComponent(file.name), "X-Role": $("model-role").value,
+                 "Content-Type": "application/octet-stream" } });
+    e.target.value = "";
+    if (res.needs_alignment) return startAlign(res);
+    state = res; render(); toast(`${file.name} placed by its own coordinates.`);
+  });
+  $("d-outlines").onchange = () => run(async () => {
+    state = await post("/api/style", { outlines: $("d-outlines").value }); render();
+    toast("Building outlines changed for every Diagram in this Appraisal.");
+  });
   $("sv-file").onchange = (e) => run(async () => {
     const file = e.target.files[0];
     if (!file) return;

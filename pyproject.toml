@@ -8,10 +8,15 @@ dependencies = [
     "pyproj>=3.6",
     "ezdxf>=1.1",
     "pymupdf>=1.24",
+    "numpy>=1.26",
+    "networkx>=3.2",
+    "contourpy>=1.2",
+    "imageio-ffmpeg>=0.5",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+ifc = ["ifcopenshell>=0.8"]
 
 [project.scripts]
 site-analysis = "site_analysis.server:main"

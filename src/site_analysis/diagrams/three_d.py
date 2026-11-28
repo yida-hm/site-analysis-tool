@@ -10,11 +10,13 @@ import numpy as np
 from shapely.geometry import LineString, box
 
 from .. import heights as heights_mod
+from .. import models3d
 from ..appraisal import NotReady
 from ..frames import FRAMES
 from ..render.scene import Camera, Face, Fit, Line, Scene, densify, flat, newell_normal, prism, render, terrain_block
 from ..render.svg import document, group, key_size, source_line, text
-from ..style import (BUILDING, BUILDING_SITE, GREEN_BASE, INK, INK_2, LINE, PAPER, THEMES, WATER_BASE, WOOD_BASE)
+from ..style import (BUILDING, BUILDING_EDGE, BUILDING_SITE, GREEN_BASE, INK, INK_2, LINE, PAPER, PROPOSAL, THEMES, WATER_BASE,
+                     WOOD_BASE)
 from .common import (Diagram, building_sample, defs, line_sample, site_sample, source_sentence, tint_sample)
 from .plan import Option
 from ..render.svg import key
@@ -58,6 +60,65 @@ def projected_north(fit, centre_xyz):
     return math.atan2(x1[0] - x0[0], -(y1[0] - y0[0]))
 
 
+def _rect(fill, stroke=None, width=0.1):
+    s = f' stroke="{stroke}" stroke-width="{width}"' if stroke else ""
+    return lambda x, y: f'<rect x="{x + 2}" y="{y - 1.8}" width="4.5" height="3.6" fill="{fill}"{s}/>'
+
+
+def building_rows(appr):
+    """Key rows for the buildings of a 3D View, in the Appraisal's outline style, with any imported Proposal."""
+    ol = appr.outlines
+    site_p, ctx_p = ol.site_profile3 or (None, 0), ol.profile3 or (None, 0)
+    rows = [(_rect(ol.site_fill3, site_p[0], min(site_p[1], 0.35)), "Building on the Site"),
+            (_rect(ol.fill3, ctx_p[0] or BUILDING_EDGE, max(ctx_p[1], 0.08)),
+             "Building")]
+    if appr.models("proposal"):
+        rows.append((_rect(PROPOSAL, INK, min(ol.proposal_profile3[1], 0.35)), "Proposal (imported model)"))
+    return rows
+
+
+def add_buildings(appr, layer, buildings, heights, site, clip, base_of):
+    """OpenStreetMap or MasterMap buildings as prisms, each outlined as the Appraisal's style says."""
+    ol = appr.outlines
+    for i, (b, hh) in enumerate(zip(buildings, heights)):
+        if not b.intersects(clip):
+            continue
+        on_site = site.contains(b.representative_point())
+        prof = ol.site_profile3 if on_site else ol.profile3
+        for p in _parts(b.intersection(clip)):
+            p = p.simplify(0.4)
+            z0 = base_of(np.asarray(p.exterior.coords))
+            layer.faces += prism(p, z0, z0 + hh.metres, ol.site_fill3 if on_site else ol.fill3, edge=ol.edge3,
+                                 edge_w=ol.edge3_w, group=("b", i))
+        if prof:
+            layer.profiles[("b", i)] = prof
+
+
+def add_models(appr, ground_layer, layer, clip, base_of):
+    """Imported SketchUp or Revit models, standing on the ground (base_of: x, y -> z there)."""
+    ol = appr.outlines
+    minx, miny, maxx, maxy = clip.bounds
+    for m in appr.placed_models():
+        proposal = m.rec["role"] == "proposal"
+        base = float(base_of(np.array([m.anchor])))
+        colour = PROPOSAL if proposal else ol.fill3
+        edge = ol.edge3 or ("#9C9C97" if proposal else None)
+        for rings, piece, ztop in m.faces:
+            c = rings[0].mean(axis=0)
+            if not (minx <= c[0] <= maxx and miny <= c[1] <= maxy):
+                continue
+            R = [r + np.array([0.0, 0.0, base]) for r in rings]
+            if ztop < models3d.GROUND_BAND_M:
+                ground_layer.faces.append(Face(R, colour if proposal else "#E2E2DE", edge=edge, edge_w=ol.edge3_w,
+                                               shade=False))
+                continue
+            g = ("m", m.rec["id"], piece)
+            layer.faces.append(Face(R, colour, edge=edge, edge_w=ol.edge3_w, group=g))
+            prof = ol.proposal_profile3 if proposal else ol.profile3
+            if prof:
+                layer.profiles[g] = prof
+
+
 def model_scene(appr, half, exaggeration, step=None):
     """The site model: ground block, water, streets, buildings and the red line."""
     site = appr.require_site().boundary
@@ -94,17 +155,12 @@ def model_scene(appr, half, exaggeration, step=None):
             major = cls.replace("_link", "") in ("primary", "secondary", "tertiary", "trunk")
             streets.lines.append(Line(P, "#FFFFFF", 0.55 if major else 0.32))
 
-    hs = appr.heights()
+    mground = sc.layer("Model_ground") if appr.models() else None
     built = sc.layer("Buildings")
-    for b, hh, tags in zip(layers.buildings, hs, layers.building_tags):
-        if not b.intersects(clip):
-            continue
-        on_site = site.contains(b.representative_point())
-        for p in _parts(b.intersection(clip)):
-            p = p.simplify(0.4)
-            ring = np.asarray(p.exterior.coords)
-            z0 = float(np.min(z_of(ring[:, 0], ring[:, 1])))
-            built.faces += prism(p, z0, z0 + hh.metres, BUILDING_SITE if on_site else BUILDING)
+    base_of = lambda ring: float(np.min(z_of(ring[:, 0], ring[:, 1])))  # noqa: E731
+    add_buildings(appr, built, layers.buildings, appr.heights(), site, clip, base_of)
+    if mground is not None:
+        add_models(appr, mground, built, clip, base_of)
 
     red = sc.layer("Site", sort=False)
     ring = densify(site.exterior.coords, max(2.0, step / 2))
@@ -164,9 +220,7 @@ class Massing:
         extra = [dem.credit] if dem is not None else []
         sentence, credits = source_sentence(appr, ["study"], extra, notes)
         source_svg, strip = source_line(w, h, sentence)
-        rows = [(site_sample, "Site"), (lambda x, y: f'<rect x="{x + 2}" y="{y - 1.8}" width="4.5" height="3.6" '
-                                                      f'fill="{BUILDING_SITE}"/>', "Building on the Site"),
-                (building_sample, "Building"),
+        rows = [(site_sample, "Site"), *building_rows(appr),
                 (tint_sample(GROUND_SIDE, 1, 0), "Ground" + (f", heights ×{ex:g}" if dem is not None and ex > 1 else ""))]
         cam = self.camera(info, o)
         fit = Fit(cam, sc.points(), _layout(w, h, strip, rows))
@@ -297,12 +351,11 @@ class Exploded:
         # 3 Buildings (the plane on its own layer, so it never sorts in among the buildings)
         z3 = 3 * gap
         sc.layer("Buildings_plane", sort=False).faces.append(_plane(z3, bounds))
+        g3m = sc.layer("Model_ground") if appr.models() else None
         g3 = sc.layer("Buildings")
-        for b, hh in zip(layers.buildings, appr.heights()):
-            if b.intersects(clip):
-                on_site = site.contains(b.representative_point())
-                for p in _parts(b.intersection(clip)):
-                    g3.faces += prism(p.simplify(0.4), z3, z3 + hh.metres, BUILDING_SITE if on_site else BUILDING)
+        add_buildings(appr, g3, layers.buildings, appr.heights(), site, clip, lambda ring: z3)
+        if g3m is not None:
+            add_models(appr, g3m, g3, clip, lambda ring: z3 + 0.05)
         g3b = sc.layer("Site_line_top", sort=False)
         red(g3b, z3 + 0.2)
         labels.append(("BUILDINGS", "Heights from OpenStreetMap or Estimated", z3))

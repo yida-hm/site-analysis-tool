@@ -17,7 +17,7 @@ import numpy as np
 import shapely
 from shapely.geometry import box, mapping, shape
 
-from . import context, frames, geo, heights, historic, isochrones, surveys, terrain, transport, wind
+from . import context, frames, geo, heights, historic, isochrones, models3d, style, surveys, terrain, transport, wind
 from .site import Site
 
 LOCATION_FETCH_FRAME = (320, 186)  # widest Frame, so any Location Frame is covered
@@ -53,6 +53,7 @@ class Appraisal:
         self.data.setdefault("datasets", {})
         self.data.setdefault("surveys", [])
         self.data.setdefault("annotations", [])
+        self.data.setdefault("models", [])
 
     # ------------------------------------------------------------ lifecycle
     @classmethod
@@ -109,6 +110,17 @@ class Appraisal:
         d = self.folder / "exports"
         d.mkdir(exist_ok=True)
         return d
+
+    @property
+    def outlines(self):
+        """How buildings are outlined in every Diagram: Fine (the House Style) or Bold (as the Charleston report)."""
+        return style.OUTLINES.get((self.data.get("style") or {}).get("outlines", "fine"), style.OUTLINES["fine"])
+
+    def set_outlines(self, key):
+        if key not in style.OUTLINES:
+            raise ValueError(f"Unknown outline style: {key}")
+        self.data.setdefault("style", {})["outlines"] = key
+        self.save()
 
     def require_site(self):
         s = self.site
@@ -188,6 +200,7 @@ class Appraisal:
             L = parse(self.snapshot(profile).raw)
             if profile == "study":
                 self._merge_mastermap(L)
+                self._merge_models(L)
             self._layers[profile] = L
         return self._layers[profile]
 
@@ -221,6 +234,105 @@ class Appraisal:
                 tags.append(t)
             L.buildings = [L.buildings[i] for i in keep] + mm
             L.building_tags = [L.building_tags[i] for i in keep] + tags
+
+    def _merge_models(self, L):
+        """A Context model replaces the OpenStreetMap buildings standing where its own buildings stand."""
+        cover = []
+        for rec in self.models("context"):
+            V, F = self._model_arrays(rec)
+            if rec.get("z_mode") == "aod":
+                V = V.copy()
+                V[:, 2] -= V[:, 2].min()
+            tall = models3d.footprint(V, F, models3d.TALL_M)
+            if not tall.is_empty:
+                cover.append(tall.buffer(1.0))
+        if not cover or not L.buildings:
+            return
+        cover = shapely.union_all(cover)
+        shapely.prepare(cover)
+        keep = [i for i, b in enumerate(L.buildings) if not cover.contains(b.representative_point())]
+        L.buildings = [L.buildings[i] for i in keep]
+        L.building_tags = [L.building_tags[i] for i in keep]
+
+    # ------------------------------------------------------------ 3D models (SketchUp, Revit)
+    def models(self, role=None):
+        return [m for m in self.data["models"] if role is None or m["role"] == role]
+
+    def model(self, mid):
+        for m in self.data["models"]:
+            if m["id"] == mid:
+                return m
+        raise ValueError("That model isn't in this Appraisal.")
+
+    def add_model(self, mesh, params, role, filename, original):
+        """Place a model in BNG (params: a two-point transform, or None when the file is already placed)."""
+        if role not in models3d.ROLES:
+            raise ValueError(f"Unknown model role: {role}")
+        stem = re.sub(r"[^A-Za-z0-9]+", "-", Path(filename).stem).strip("-").lower() or "model"
+        mid = f"{stem}-{uuid.uuid4().hex[:6]}"
+        V = models3d.place(mesh, params) if params is not None else mesh.V
+        folder = self.folder / "models"
+        folder.mkdir(exist_ok=True)
+        np.savez_compressed(folder / f"{mid}.npz", V=V, F=mesh.F, part=mesh.part)
+        (folder / f"{mid}{Path(filename).suffix.lower()}").write_bytes(original)
+        rec = {"id": mid, "name": filename, "role": role, "aligned": params is not None, "z_mode": mesh.z_mode,
+               "parts": mesh.names[:200], "triangles": int(len(mesh.F)), "imported": date.today().isoformat()}
+        self.data["models"].append(rec)
+        self._cache.clear()
+        self._layers.pop("study", None)
+        self.save()
+        return rec
+
+    def set_model_role(self, mid, role):
+        if role not in models3d.ROLES:
+            raise ValueError(f"Unknown model role: {role}")
+        self.model(mid)["role"] = role
+        self._cache.clear()
+        self._layers.pop("study", None)
+        self.save()
+
+    def remove_model(self, mid):
+        rec = self.model(mid)
+        self.data["models"].remove(rec)
+        for p in (self.folder / "models").glob(f"{mid}.*"):
+            p.unlink(missing_ok=True)
+        self._cache.clear()
+        self._layers.pop("study", None)
+        self.save()
+
+    def _model_arrays(self, rec):
+        def load():
+            z = np.load(self.folder / "models" / f"{rec['id']}.npz")
+            return z["V"], z["F"]
+        return self.cached(("model-arrays", rec["id"]), load)
+
+    def placed_models(self):
+        """Every model in BNG, heights above the ground it stands on, with its clean faces and footprints."""
+        def make():
+            try:
+                dem = self.terrain()
+            except NotReady:
+                dem = None
+            out = []
+            for rec in self.data["models"]:
+                V, F = self._model_arrays(rec)
+                V = V.copy()
+                lo, hi = V[:, :2].min(axis=0), V[:, :2].max(axis=0)
+                anchor = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2)
+                if rec.get("z_mode") == "aod":
+                    g = float(dem.sample(np.array([anchor[0]]), np.array([anchor[1]]))[0]) if dem is not None else np.nan
+                    V[:, 2] -= g if np.isfinite(g) else V[:, 2].min()
+                out.append(models3d.Placed(rec, V, F, models3d.footprint(V, F), anchor))
+            return out
+        return self.cached("models", make)
+
+    def model_triangles(self):
+        """Every model triangle (T, 3, 3) in BNG, heights above the ground: they cast shadows."""
+        ms = self.placed_models()
+        return np.concatenate([m.V[m.F] for m in ms]) if ms else None
+
+    def model_footprints(self):
+        return [(m.rec["role"], m.footprint) for m in self.placed_models() if not m.footprint.is_empty]
 
     # ------------------------------------------------------------ surveys and MasterMap
     def surveys(self, kind=None):

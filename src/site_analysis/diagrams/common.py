@@ -8,8 +8,8 @@ from shapely.ops import linemerge
 
 from .. import geo
 from ..render.svg import key, nice_date, north_point, scale_bar, label_along, text
-from ..style import (BUILDING, BUILDING_EDGE, BUILDING_SITE, BUILT_UP, GREEN_BASE, INK, INK_2, LINE, PAPER,
-                     PATH_BASE, ROAD_CASING, THEMES, WATER_BASE, WOOD_BASE)
+from ..style import (BUILDING, BUILDING_EDGE, BUILDING_SITE, BUILT_UP, GREEN_BASE, INK, INK_2, LINE, OUTLINES, PAPER,
+                     PATH_BASE, PROPOSAL, ROAD_CASING, THEMES, WATER_BASE, WOOD_BASE)
 
 
 @dataclass
@@ -32,6 +32,12 @@ def source_sentence(appr, profiles, extra=(), notes=()):
         if c not in credits:
             credits.append(c)
     credits += [c for c in extra if c and c not in credits]
+    if appr.models() and any(p == "study" for p in profiles):
+        for rec in appr.models():
+            how = "placed with two points" if rec["aligned"] else "placed by its own coordinates"
+            c = f"3D model {rec['name']} ({rec['role'].capitalize()}), imported {nice_date(rec['imported'])}, {how}"
+            if c not in credits:
+                credits.append(c)
     if appr.surveys(kind="mastermap") and any(p == "study" for p in profiles):
         from ..surveys import MASTERMAP_CREDIT
         mm = MASTERMAP_CREDIT.format(year=appr.surveys(kind="mastermap")[0]["imported"][:4])
@@ -142,7 +148,31 @@ def roads(view, road_list, casing=ROAD_CASING):
     return f'<g id="Roads"><g {a} stroke="{casing}">{cas}</g><g {a} stroke="{PAPER}">{fil}</g></g>'
 
 
-def base_map(view, layers, site, buildings=True, paths=True, built_up=None):
+def plan_buildings(view, buildings, site, outlines=None, models=(), pad=20):
+    """Buildings on a plan: Site buildings a shade darker, outlined in the Appraisal's style (Fine or Bold), with
+    imported models' footprints: Context like any building, a Proposal white and held by its outline."""
+    ol = outlines or OUTLINES["fine"]
+    ctx, on = [], []
+    for g in view.visible(buildings, pad):
+        (on if site.contains(g.representative_point()) else ctx).append(f'<path d="{view.d(g)}"/>')
+    for role, g in models:
+        if role == "context" and g.intersects(view.bounds):
+            ctx.append(f'<path d="{view.d(g)}"/>')
+    out = [f'<g fill="{BUILDING}" stroke="{ol.edge}" stroke-width="{ol.edge_w}">' + "".join(ctx) + "</g>",
+           f'<g fill="{BUILDING_SITE}" stroke="{ol.site_edge}" stroke-width="{ol.site_edge_w}">' + "".join(on) + "</g>"]
+    props = [f'<path d="{view.d(g)}"/>' for role, g in models if role == "proposal" and g.intersects(view.bounds)]
+    if props:
+        out.append(f'<g id="Proposal" fill="{PROPOSAL}" stroke="{ol.proposal_edge}" stroke-width="{ol.proposal_edge_w}">'
+                   + "".join(props) + "</g>")
+    return '<g id="Buildings" stroke-linejoin="round" fill-rule="evenodd">' + "".join(out) + "</g>"
+
+
+def styled(appr):
+    """How this Appraisal draws buildings on plans: its outline style and its imported models."""
+    return {"outlines": appr.outlines, "models": appr.model_footprints()}
+
+
+def base_map(view, layers, site, buildings=True, paths=True, built_up=None, outlines=None, models=()):
     """Neutral base: land, water, streets, paths and buildings in greys. Colour arrives with the Themes."""
     out = []
     if built_up if built_up is not None else not buildings:
@@ -161,12 +191,7 @@ def base_map(view, layers, site, buildings=True, paths=True, built_up=None):
                    f'stroke-linecap="round">' + "".join(f'<path d="{view.d(g)}"/>' for g in view.visible(layers.paths))
                    + "</g>")
     if buildings:
-        b = []
-        for g in view.visible(layers.buildings, 20):
-            on_site = site.contains(g.representative_point())
-            b.append(f'<path d="{view.d(g)}" fill="{BUILDING_SITE if on_site else BUILDING}"/>')
-        out.append(f'<g id="Buildings" stroke="{BUILDING_EDGE}" stroke-width="{LINE["building"]}" '
-                   f'stroke-linejoin="round" fill-rule="evenodd">' + "".join(b) + "</g>")
+        out.append(plan_buildings(view, layers.buildings, site, outlines, models))
     return "<g id=\"Base_map\">" + "".join(out) + "</g>"
 
 
@@ -211,14 +236,9 @@ def furniture(w, h, strip, scale, key_rows, sections=(), north=True):
     return out
 
 
-def buildings_svg(view, buildings, site, pad=20):
+def buildings_svg(view, buildings, site, pad=20, outlines=None, models=()):
     """Buildings on top of a Theme (shadows, sun hours), Site buildings a shade darker."""
-    b = []
-    for g in view.visible(buildings, pad):
-        on_site = site.contains(g.representative_point())
-        b.append(f'<path d="{view.d(g)}" fill="{BUILDING_SITE if on_site else BUILDING}"/>')
-    return (f'<g id="Buildings" stroke="{BUILDING_EDGE}" stroke-width="{LINE["building"]}" stroke-linejoin="round" '
-            f'fill-rule="evenodd">' + "".join(b) + "</g>")
+    return plan_buildings(view, buildings, site, outlines, models, pad)
 
 
 def key_inline(x, y, rows, gap=6):

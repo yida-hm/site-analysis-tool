@@ -15,8 +15,10 @@ The Python environment lives outside OneDrive, so OneDrive doesn't try to sync t
 
 ```powershell
 py -3.12 -m venv "$env:USERPROFILE\.venvs\site-analysis-tool"
-& "$env:USERPROFILE\.venvs\site-analysis-tool\Scripts\python.exe" -m pip install -e ".[dev]"
+& "$env:USERPROFILE\.venvs\site-analysis-tool\Scripts\python.exe" -m pip install -e ".[dev,ifc]"
 ```
+
+The `ifc` part installs ifcopenshell (about 50 MB), needed only to import Revit models as IFC.
 
 ## Run
 
@@ -30,9 +32,9 @@ Your browser opens at http://127.0.0.1:8765. Then work through the steps in the 
 2. **Site:** draw the red line on the map, or import it as DXF (in British National Grid), KML or GeoJSON.
 3. **Study Area:** set how far around the Site the analysis reaches.
 4. **Context:** fetch OpenStreetMap data and NaPTAN stops. They're kept as dated snapshots inside the Appraisal.
-5. **Data:** optional imports (wind, ground levels, Surveys and MasterMap), and building heights to check.
+5. **Data:** optional imports (wind, ground levels, Surveys and MasterMap, 3D models, historic maps), and building heights to check.
 6. **Annotations:** draw Zones (Constraint or Opportunity), Arrows, Desire Lines, Key Views, Labels and Markers.
-7. **Diagrams:** pick a Diagram and its options, preview, then export at any Frame. Each export writes an SVG, a PDF and a PNG to the Appraisal's `exports` folder.
+7. **Diagrams:** pick a Diagram and its options, preview, then export at any Frame. Each export writes an SVG, a PDF and a PNG to the Appraisal's `exports` folder. **Building outlines** switches every Diagram in the Appraisal between Fine (the House Style) and Bold (as the Charleston report: white buildings with black edges in 3D, and a heavy outline round the Site's buildings and any Proposal).
 8. **Animations:** make a video. It's saved in `exports` too.
 
 ## Diagrams
@@ -75,6 +77,25 @@ Import Topographic, Tree and Utility Surveys as DXF, or DWG if the free ODA File
 A drawing in British National Grid is placed as it is. A drawing on a local grid, or in millimetres, is placed with two points: click two corners on the drawing, then the same two places on the map. The scale snaps to true (1, or 1:1000 for millimetres).
 
 Each CAD layer is shown as a Theme, as base drawing, or hidden. The tool suggests a Theme from the layer's name, and remembers your choices for each surveyor. A Topographic Survey's spot levels replace the ground levels inside the Site.
+
+## 3D models (SketchUp, Revit)
+
+SketchUp and Revit files can't be read directly, so a model comes in as one of the files they export:
+
+| From | Export | Placed |
+|---|---|---|
+| SketchUp | File › Export › 3D Model › Google Earth (.kmz), when the model has its location set | by itself |
+| SketchUp | File › Export › 3D Model › COLLADA (.dae) | with two points |
+| Revit | File › Export › IFC, with shared coordinates on the OS grid | by itself |
+| Either | 3DS, OBJ or STL | with two points |
+
+A model on its own origin is placed like a Survey: click two corners on its plan, then the same two places on the map. Millimetre models snap to 1:1000. The model's z = 0 stands on the ground at its middle (an IFC with a map conversion keeps its heights above Ordnance Datum).
+
+Import a model as:
+- **Proposal:** drawn white and held by a heavy outline in the 3D Views, white on the plans, and casting shadows in every sun and shadow Diagram.
+- **Context:** drawn like the other buildings, replacing the OpenStreetMap buildings that stand where its own buildings (over 2 m tall) stand.
+
+The tool merges a model's triangles into clean faces, so only its real edges are drawn, and outlines each separate piece. Faces under 0.5 m high (paving, grass) are drawn as ground. Hide people, trees and furniture before exporting: they're drawn as they are. Models up to 400,000 triangles are accepted.
 
 ## Historic maps
 

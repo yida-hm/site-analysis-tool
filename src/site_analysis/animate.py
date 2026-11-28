@@ -124,7 +124,7 @@ def _strip_of(svg, h):
 # ---------------------------------------------------------------- orbit
 
 def orbit(appr, browser, enc, seconds=10, exaggeration=2.0, progress=lambda m: None):
-    from .diagrams.three_d import north_arrow, model_scene, projected_north, _notes
+    from .diagrams.three_d import north_arrow, model_scene, projected_north, _notes, building_rows
     from .diagrams.common import source_sentence, site_sample, building_sample, defs
     from .render.scene import Camera, Fit, render
     from .render.svg import key
@@ -141,7 +141,7 @@ def orbit(appr, browser, enc, seconds=10, exaggeration=2.0, progress=lambda m: N
     area = (70, 6, w - 6, h - strip - 4)
     ks = [Fit(Camera(target, a, 30.0, "axo"), pts, area).k for a in range(0, 360, 30)]
     k = min(ks)
-    rows = [(site_sample, "Site"), (building_sample, "Building")]
+    rows = [(site_sample, "Site"), *building_rows(appr)]
     n = int(seconds * FPS)
     for i in range(n):
         az = (225 + 360 * i / n) % 360
@@ -165,7 +165,7 @@ def orbit(appr, browser, enc, seconds=10, exaggeration=2.0, progress=lambda m: N
 
 def build_up(appr, browser, enc, progress=lambda m: None):
     from .diagrams import movement
-    from .diagrams.common import (base_map, defs, road_labels, site_outline, study_area_edge)
+    from .diagrams.common import (base_map, defs, road_labels, site_outline, styled, study_area_edge)
     w, h = FRAMES[FRAME]
     site = appr.require_site().boundary
     area = appr.study_area
@@ -207,7 +207,7 @@ def build_up(appr, browser, enc, progress=lambda m: None):
     titles = "".join(text(6, 12 + 6 * i, f"{i + 1}  {t}", 9, 500, INK, "start", True,
                           f'id="title-{i}" opacity="0"') for i, (t, _) in enumerate(steps))
     svg = document(w, h, f"{appr.name} · Themes", defs(),
-                   base_map(view, layers, site), group("Street_names", road_labels(view, layers)),
+                   base_map(view, layers, site, **styled(appr)), group("Street_names", road_labels(view, layers)),
                    *groups, group("Titles", titles),
                    group("Furniture", north_point(w - 7.5, 7.5), scale_bar(6, h - strip - 4.5, scale)), source_svg)
     browser.show_svg(svg)

@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+import shapely
 
 LIGHT = (315.0, 50.0)  # azimuth, altitude in degrees: the north-west light of drawings and hillshades
 
@@ -82,6 +83,7 @@ class Face:
     edge: str = None            # outline colour, or None for the shaded fill colour
     edge_w: float = 0.06
     fill_override: str = None   # e.g. url(#hatch-green) for a Theme mark
+    group: object = None        # faces of one object share a group; a Layer can outline each group's profile
 
 
 @dataclass
@@ -101,6 +103,7 @@ class Layer:
     lines: list = field(default_factory=list)
     mesh: list = field(default_factory=list)   # (quads (M,4,3), colour, opacity): terrain, drawn first
     sort: bool = True
+    profiles: dict = field(default_factory=dict)  # group -> (colour, width mm): its outline as seen, in depth order
 
 
 class Scene:
@@ -171,29 +174,44 @@ def render(scene, fit, light=None):
                 items.append((None, f'<path d="{_path(sx[i], sy[i])}" fill="{c}" stroke="{c}" stroke-width="0.05"'
                                     + (f' fill-opacity="{opacity}"' if opacity < 1 else "") + "/>"))
         faces = []
+        seen = {}  # group -> (nearest depth, projected polygons) for profiles
         for f in layer.faces:
             outer = f.rings[0]
             n = newell_normal(outer)
             centre = outer.mean(axis=0)
-            if f.cull and not cam.facing(n, centre):
+            facing = cam.facing(n, centre)
+            if f.cull and not facing:
                 continue
             if f.shade:
-                nn = n if n[2] >= 0 or f.cull else -n
+                nn = n if f.cull or facing else -n  # a two-sided face is lit on the side you see
                 lam = max(0.0, float(nn @ L))
                 fill = _hex(_rgb(f.colour) * (0.66 + 0.34 * lam))
             else:
                 fill = f.colour
             d_str = ""
             depth = None
+            rings2 = []
             for ring in f.rings:
                 sx, sy, d = fit.xy(ring)
                 d_str += _path(sx, sy)
                 depth = d.mean() if depth is None else depth
+                rings2.append(np.column_stack([sx, sy]))
+            if f.group is not None and f.group in layer.profiles:
+                near, polys = seen.setdefault(f.group, [depth, []])
+                seen[f.group][0] = min(near, depth)  # drawn just after the group's nearest face
+                if len(rings2[0]) >= 3:
+                    polys.append(shapely.Polygon(rings2[0], rings2[1:]))
             edge = f.edge or _hex(_rgb(fill) * 0.82)
             paint = f.fill_override or fill
             op = f' fill-opacity="{f.opacity}"' if f.opacity < 1 else ""
             faces.append((depth, f'<path d="{d_str}" fill="{paint}"{op} fill-rule="evenodd" stroke="{edge}" '
                                  f'stroke-width="{f.edge_w}" stroke-linejoin="round"/>'))
+        for g, (near, polys) in seen.items():
+            outline = _profile(polys)
+            if outline:
+                colour, width = layer.profiles[g]
+                faces.append((near - 1e-6, f'<path d="{outline}" fill="none" stroke="{colour}" '
+                                           f'stroke-width="{width}" stroke-linejoin="round"/>'))
         if layer.sort:
             faces.sort(key=lambda t: -t[0])
         items += faces
@@ -209,9 +227,27 @@ def render(scene, fit, light=None):
     return "".join(out)
 
 
+def _profile(polys):
+    """The outline of an object as seen: the union of its projected faces, as one SVG path (holes included)."""
+    polys = [p if p.is_valid else p.buffer(0) for p in polys]
+    polys = [p for p in polys if not p.is_empty and p.area > 1e-8]
+    if not polys:
+        return ""
+    u = shapely.union_all([p.buffer(0.004, join_style="mitre") for p in polys]).buffer(-0.004, join_style="mitre")
+    d = []
+    for part in (u.geoms if hasattr(u, "geoms") else [u]):
+        if part.geom_type != "Polygon" or part.area < 0.05:
+            continue
+        for ring in (part.exterior, *part.interiors):
+            c = np.asarray(ring.coords)
+            if len(c) >= 4:
+                d.append(_path(c[:-1, 0], c[:-1, 1]))
+    return "".join(d)
+
+
 # ---------------------------------------------------------------- building blocks
 
-def prism(polygon, z0, z1, colour, roof_colour=None, edge=None):
+def prism(polygon, z0, z1, colour, roof_colour=None, edge=None, edge_w=0.06, group=None):
     """Walls and roof of an extruded footprint (shapely Polygon, oriented here)."""
     from shapely.geometry.polygon import orient
     poly = orient(polygon, 1.0)
@@ -222,10 +258,10 @@ def prism(polygon, z0, z1, colour, roof_colour=None, edge=None):
             if (x1 - x0) ** 2 + (y1 - y0) ** 2 < 1e-4:
                 continue
             q = np.array([[x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1]])
-            faces.append(Face([q], colour, cull=True, edge=edge))
+            faces.append(Face([q], colour, cull=True, edge=edge, edge_w=edge_w, group=group))
     rings = [np.column_stack([np.asarray(r.coords)[:, :2], np.full(len(r.coords), z1)])
              for r in (poly.exterior, *poly.interiors)]
-    faces.append(Face(rings, roof_colour or colour, edge=edge))
+    faces.append(Face(rings, roof_colour or colour, edge=edge, edge_w=edge_w, group=group))
     return faces
 
 

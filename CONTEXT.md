@@ -32,6 +32,18 @@ _Avoid_: Project (that means the HM job), analysis, session, file
 A consultant's drawing imported into an Appraisal, such as a topographic, tree or utility survey. Its layers are mapped to Themes.
 _Avoid_: Underlay, xref, CAD import
 
+**Model**:
+A 3D model imported into an Appraisal from SketchUp or Revit (through an export such as COLLADA, KMZ or IFC). It is either a Proposal or Context.
+_Avoid_: Mesh, 3D file, SketchUp (that is the program, not the thing imported)
+
+**Proposal**:
+A Model of what HM proposes to build. Diagrams draw it white, held by a heavy outline, and it casts shadows.
+_Avoid_: Scheme, design, new build (all fine in conversation; in the tool the word is Proposal)
+
+**Context Model**:
+A Model of what already stands around the Site. It replaces the OpenStreetMap buildings it covers.
+_Avoid_: Existing model, base model
+
 ### Place
 
 **Site**:
@@ -97,6 +109,10 @@ _Avoid_: Copyright notice, attribution, footer
 **House Style**:
 The single, centrally defined Holmes Miller graphic standard (palette, line weights, typography, symbols) that every Diagram follows.
 _Avoid_: Template, theme (Theme means a topic)
+
+**Building Outlines**:
+An Appraisal-wide choice of how buildings are edged in every Diagram: Fine (the House Style) or Bold (as the Charleston report).
+_Avoid_: Line style, pen weight
 
 **Annotation**:
 A mark an architect adds to a Diagram, such as a desire line, a key view or a note. It records judgement, not data.
