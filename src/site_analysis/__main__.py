@@ -1,5 +1,5 @@
 import sys
 
-from .server import main
+from .cli import main
 
-main(open_browser="--no-browser" not in sys.argv)
+sys.exit(main())

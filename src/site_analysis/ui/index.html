@@ -6,13 +6,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
   <link rel="stylesheet" href="/ui/style.css">
+  <script src="/ui/theme.js"></script>
 </head>
 <body>
 <aside id="panel">
   <header>
-    <div class="brand">Holmes Miller</div>
+    <div class="brand-row">
+      <div class="brand">Holmes Miller</div>
+      <div class="theme-switch" role="group" aria-label="Interface colours">
+        <button data-theme-choice="light" title="Light interface">Light</button>
+        <button data-theme-choice="dark" title="Dark interface">Dark</button>
+        <button data-theme-choice="auto" title="Follow this computer's setting">Auto</button>
+      </div>
+    </div>
     <h1>Site Analysis</h1>
     <div id="version" class="muted"></div>
+    <div id="account" class="muted" hidden><span id="account-name"></span> · <a href="#" id="signout">Sign out</a></div>
   </header>
 
   <section id="s-appraisal" class="step">

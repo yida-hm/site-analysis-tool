@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sign in · Site Analysis Tool</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/ui/style.css">
+  <script src="/ui/theme.js"></script>
+</head>
+<body class="signin">
+<form id="signin" class="signin-card">
+  <div class="brand">Holmes Miller</div>
+  <h1>Site Analysis</h1>
+  <p class="muted">Sign in with the account you were given.</p>
+  <label>Name<input id="name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+  <label>Password<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+  <p id="error" class="signin-error" role="alert" hidden></p>
+  <button class="primary" type="submit">Sign in</button>
+</form>
+<script>
+  const form = document.getElementById("signin");
+  const error = document.getElementById("error");
+  document.getElementById("name").focus();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const button = form.querySelector("button");
+    button.disabled = true;
+    error.hidden = true;
+    try {
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "X-Site-Analysis": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ name: document.getElementById("name").value,
+                               password: document.getElementById("password").value }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Couldn't sign in.");
+      location.replace("/");
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+      document.getElementById("password").select();
+    } finally {
+      button.disabled = false;
+    }
+  };
+</script>
+</body>
+</html>

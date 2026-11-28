@@ -32,7 +32,11 @@ The `ifc` part installs ifcopenshell (about 50 MB), needed only to import Revit 
 & "$env:USERPROFILE\.venvs\site-analysis-tool\Scripts\python.exe" -m site_analysis
 ```
 
-Your browser opens at http://127.0.0.1:8765. Then work through the steps in the panel:
+Your browser opens at http://127.0.0.1:8765.
+
+The **Light / Dark / Auto** switch at the top of the panel sets the interface colours in that browser. Auto follows the computer's own setting. In Dark, the base map is turned round to light streets on dark. Diagrams aren't affected: they always preview and export on white paper.
+
+Then work through the steps in the panel:
 
 1. **Appraisal:** create a new one in the project folder, or open an existing one.
 2. **Site:** draw the red line on the map, or import it as DXF (in British National Grid), KML or GeoJSON.
@@ -42,6 +46,30 @@ Your browser opens at http://127.0.0.1:8765. Then work through the steps in the 
 6. **Annotations:** draw Zones (Constraint or Opportunity), Arrows, Desire Lines, Key Views, Labels and Markers.
 7. **Diagrams:** pick a Diagram and its options, preview, then export at any Frame. Each export writes an SVG, a PDF and a PNG to the Appraisal's `exports` folder. **Building outlines** switches every Diagram in the Appraisal between Fine (the House Style) and Bold (as the Charleston report: white buildings with black edges in 3D, and a heavy outline round the Site's buildings and any Proposal).
 8. **Animations:** make a video. It's saved in `exports` too.
+
+## Sign-in, and using it from other machines
+
+With no accounts, the tool answers only to the PC it runs on. To let other people use it, add an account for each of them on that PC. You'll be asked for the password twice, and nothing shows as you type:
+
+```powershell
+& "$env:USERPROFILE\.venvs\site-analysis-tool\Scripts\python.exe" -m site_analysis add-user jo.bloggs
+```
+
+- Once any account exists, everyone signs in, on that PC too.
+- `users` lists the accounts and `remove-user jo.bloggs` removes one. `add-user` with an existing name sets a new password.
+- Accounts are kept in `%USERPROFILE%\.site-analysis\users.json`, with the passwords stored only as hashes.
+- You stay signed in for 7 days, until you sign out, or until the tool restarts.
+- Five wrong passwords for one name lock that name for 15 minutes.
+
+To open the tool to the office network, start it with `--host 0.0.0.0`. It refuses to start this way while there are no accounts.
+
+```powershell
+& "$env:USERPROFILE\.venvs\site-analysis-tool\Scripts\python.exe" -m site_analysis --host 0.0.0.0
+```
+
+Others then open `http://<PC name>:8765`, and the tool prints that address when it starts. The first time, Windows asks whether to let Python through the firewall, and that may need IT. The connection is plain http, so passwords cross the network unencrypted. Use it this way only inside HM's network. To reach it from outside, use an https tunnel or Codespaces.
+
+Everyone signed in shares the one open Appraisal: if one person opens another, it changes for everyone. Files are still saved on the PC running the tool. To get them on your own machine, use **Download** next to the exports count in the Diagrams step, or the links that appear after an export.
 
 ## Diagrams
 

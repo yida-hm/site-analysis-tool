@@ -1,24 +1,30 @@
-"""The local web app (ADR 0001): a browser interface over the engine, served on this machine only.
+"""The local web app (ADR 0001): a browser interface over the engine. It answers only to this machine until an
+account exists; then everyone signs in, and it can be opened to other machines (ADR 0003).
 
 Run:  python -m site_analysis      then open http://127.0.0.1:8765
 """
+import ipaddress
 import json
 import os
+import shutil
+import socket
 import threading
+import time
 import traceback
 import webbrowser
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import uuid
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from shapely.affinity import affine_transform
 from shapely.geometry import mapping, shape
 
 import numpy as np
 
-from . import (__version__, animate, appraisal, context, export, geo, heights, historic, models3d, site, style, surveys,
-               terrain, wind)
+from . import (__version__, animate, appraisal, auth, context, export, geo, heights, historic, models3d, site, style,
+               surveys, terrain, wind)
 from .style import THEMES
 from . import diagrams
 from .diagrams import SPECS
@@ -26,10 +32,11 @@ from .frames import FRAMES, LOCATION_SCALES
 
 UI = Path(__file__).parent / "ui"
 HOST, PORT = "127.0.0.1", 8765
-ALLOWED_ORIGINS = {f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"}
+PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-IP", "CF-Connecting-IP")
+DOWNLOADS = {".pdf": "application/pdf", ".svg": "image/svg+xml", ".png": "image/png", ".mp4": "video/mp4"}
 USER_FACING = (appraisal.NotReady, appraisal.AppraisalExists, site.ImportProblem, context.FetchProblem,
                export.ExportProblem, wind.WindProblem, terrain.TerrainProblem, animate.AnimationProblem,
-               historic.HistoricProblem,
+               historic.HistoricProblem, auth.AccountProblem,
                FileNotFoundError, ValueError)
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
@@ -122,19 +129,33 @@ def _animate(kind, opts):
         State.anim.update(running=False, message="", error=str(exc))
 
 
+def _local_hosts(port):
+    return {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+
+def _is_loopback(host):
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = f"SiteAnalysis/{__version__}"
+    user = None
 
     def log_message(self, fmt, *args):
         pass
 
     # ---------------------------------------------------------------- plumbing
-    def _send(self, status, body, ctype="application/json"):
+    def _send(self, status, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else (json.dumps(body) if ctype == "application/json" else body).encode()
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -146,9 +167,50 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self._body() or b"{}")
 
     def _guard(self):
-        """Only this app's own page may change things: blocks other websites posting to localhost."""
+        """Only this app's own page may change things: blocks other websites posting to it."""
+        if self.headers.get("X-Site-Analysis") != "1":
+            return False
         origin = self.headers.get("Origin")
-        return self.headers.get("X-Site-Analysis") == "1" and (origin is None or origin in ALLOWED_ORIGINS)
+        if origin is None:
+            return True
+        netloc = urlparse(origin).netloc.lower()
+        if not auth.enabled():
+            return netloc in _local_hosts(self.server.server_address[1])
+        return netloc in {(self.headers.get(h) or "").lower() for h in ("Host", "X-Forwarded-Host")} - {""}
+
+    def _from_this_pc(self):
+        """Without accounts the tool answers only to this PC's own addresses, and not through a proxy or tunnel.
+        This also stops another website reaching it by pointing its own name at 127.0.0.1."""
+        host = (self.headers.get("Host") or "").lower()
+        return host in _local_hosts(self.server.server_address[1]) and \
+            not any(self.headers.get(h) for h in PROXY_HEADERS)
+
+    def _session(self):
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie") or "").get(auth.COOKIE)
+        except CookieError:
+            return None
+        return morsel.value if morsel else None
+
+    def _gate(self, path):
+        """Whether the request may go on. If not, it is answered here: with the sign-in page, or refused."""
+        self.user = None
+        if not auth.enabled():
+            if self._from_this_pc():
+                return True
+            self._body()
+            self._send(403, {"error": "This tool answers only to the PC it runs on until an account is added "
+                                      "(python -m site_analysis add-user NAME)."})
+            return False
+        self.user = auth.who(self._session())
+        if self.user or path == "/api/login" or path.startswith("/ui/"):
+            return True
+        self._body()
+        if path in ("/", "/index.html"):
+            self._static("login.html")
+        else:
+            self._send(401, {"error": "Sign in first.", "signin": True})
+        return False
 
     def _run(self, fn):
         try:
@@ -162,25 +224,31 @@ class Handler(BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- routes
     def do_GET(self):
         url = urlparse(self.path)
+        if not self._gate(url.path):
+            return
         if url.path in ("/", "/index.html"):
             return self._static("index.html")
         if url.path.startswith("/ui/"):
             return self._static(url.path[4:])
         if url.path == "/api/state":
-            return self._send(200, summary())
+            return self._send(200, summary() | {"user": self.user, "accounts": auth.enabled()})
         if url.path == "/api/diagram":
             return self._run(lambda: self._diagram(parse_qs(url.query)))
         if url.path == "/api/buildings":
             return self._run(self._buildings)
         if url.path == "/api/survey":
             return self._run(lambda: self._survey_get(parse_qs(url.query).get("id", [""])[0]))
+        if url.path == "/api/download":
+            return self._run(lambda: self._download(parse_qs(url.query).get("name", [""])[0]))
         self._send(404, {"error": "Not found"})
 
     def do_POST(self):
         if not self._guard():
             self._body()  # read what was sent first, or Windows may reset the connection before the 403 arrives
             return self._send(403, {"error": "Forbidden"})
-        routes = {"/api/appraisal": self._appraisal, "/api/site/draw": self._draw, "/api/site/import": self._import,
+        if not self._gate(urlparse(self.path).path):
+            return
+        routes = {"/api/login": self._login, "/api/logout": self._logout,"/api/appraisal": self._appraisal, "/api/site/draw": self._draw, "/api/site/import": self._import,
                   "/api/study": self._study, "/api/context/refresh": self._context, "/api/export": self._export,
                   "/api/open-exports": self._open_exports, "/api/wind/import": self._wind,
                   "/api/buildings/height": self._height, "/api/terrain/import": self._terrain,
@@ -201,6 +269,40 @@ class Handler(BaseHTTPRequestHandler):
         if UI.resolve() not in path.parents or not path.is_file():
             return self._send(404, {"error": "Not found"})
         self._send(200, path.read_bytes(), CONTENT_TYPES.get(path.suffix, "application/octet-stream"))
+
+    # -------------------------------------------------------- signing in
+    def _login(self):
+        req = self._json()
+        try:
+            token = auth.sign_in(req.get("name", ""), req.get("password", ""))
+        except auth.SignInRefused as exc:
+            time.sleep(1)  # slows down guessing
+            return self._send(401, {"error": str(exc)})
+        https = (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" or \
+            (self.headers.get("Origin") or "").startswith("https://")
+        cookie = f"{auth.COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_SECONDS}"
+        self._send(200, {"ok": True}, headers={"Set-Cookie": cookie + ("; Secure" if https else "")})
+
+    def _logout(self):
+        auth.sign_out(self._session())
+        self._send(200, {"ok": True},
+                   headers={"Set-Cookie": f"{auth.COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+
+    def _download(self, name):
+        """An exported file, for someone using the tool from another machine."""
+        folder = self._need().exports_dir.resolve()
+        path = (folder / os.path.basename(name)).resolve()
+        if path.parent != folder or path.suffix.lower() not in DOWNLOADS or not path.is_file():
+            return self._send(404, {"error": "Not found"})
+        self.send_response(200)
+        self.send_header("Content-Type", DOWNLOADS[path.suffix.lower()])
+        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with open(path, "rb") as f:
+            shutil.copyfileobj(f, self.wfile)
 
     def _need(self):
         if State.appr is None:
@@ -441,10 +543,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"ok": True})
 
 
-def main(open_browser=True):
-    httpd = ThreadingHTTPServer((HOST, PORT), Handler)
-    url = f"http://{HOST}:{PORT}/"
+def main(open_browser=True, host=HOST, port=PORT):
+    if not _is_loopback(host) and not auth.enabled():
+        raise SystemExit("Add an account before opening the tool to other machines:\n"
+                         "  python -m site_analysis add-user <name>")
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    url = f"http://127.0.0.1:{port}/"
     print(f"Site Analysis Tool {__version__} running at {url}  (Ctrl+C to stop)")
+    try:
+        if auth.enabled():
+            print(f"Sign-in is on: {len(auth.users())} accounts.")
+    except auth.AccountProblem as exc:
+        print(exc)
+    if not _is_loopback(host):
+        print(f"Other machines on the network: http://{socket.gethostname()}:{port}/")
     if open_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

@@ -11,12 +11,17 @@ let heightsShown = false;
 let animPoller = null;
 let annTool = null;   // the Annotation tool being drawn with, or null
 let align = null;     // { pending, local: [], world: [] } during two-point alignment
+let me = null;        // the signed-in account, when sign-in is on
+let filesShown = false;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const download = (name) => `<a href="/api/download?name=${encodeURIComponent(name)}" download>${esc(name)}</a>`;
 
 // ------------------------------------------------------------------ server calls
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { "X-Site-Analysis": "1", ...(opts.headers || {}) } });
   const type = res.headers.get("Content-Type") || "";
   const body = type.includes("json") ? await res.json() : await res.text();
+  if (res.status === 401 && body.signin) location.reload();  // signed out: show the sign-in page
   if (!res.ok) throw new Error(body.error || body);
   return body;
 }
@@ -35,6 +40,26 @@ async function run(fn) {
 }
 
 // ------------------------------------------------------------------ map
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+// The dark interface turns the greyscale base map round, so streets read light on dark; the red line stays red
+function themeMap() {
+  if (!map || !map.getLayer("buildings-fill")) return;
+  const dark = window.siteTheme.dark();
+  map.setPaintProperty("osm", "raster-brightness-min", dark ? 0.88 : 0);
+  map.setPaintProperty("osm", "raster-brightness-max", dark ? 0.08 : 0.97);
+  map.setPaintProperty("osm", "raster-contrast", dark ? 0.1 : 0.2);
+  map.setPaintProperty("buildings-fill", "fill-color",
+    ["match", ["get", "source"], "estimated", "#F2B01E", "set", css("--ink"), css("--ink-2")]);
+  map.setPaintProperty("buildings-line", "line-color", css("--ink"));
+  map.setPaintProperty("study-line", "line-color", css("--ink-2"));
+}
+
+function markTheme() {
+  for (const b of document.querySelectorAll("[data-theme-choice]"))
+    b.setAttribute("aria-pressed", String(b.dataset.themeChoice === window.siteTheme.choice()));
+}
+
 function feature(geom) { return geom ? { type: "Feature", properties: {}, geometry: geom } : EMPTY; }
 
 function initMap() {
@@ -58,10 +83,10 @@ function initMap() {
     for (const id of ["study", "site", "draft"]) map.addSource(id, { type: "geojson", data: EMPTY });
     map.addSource("buildings", { type: "geojson", data: EMPTY });
     map.addLayer({ id: "buildings-fill", type: "fill", source: "buildings", layout: { visibility: "none" },
-      paint: { "fill-color": ["match", ["get", "source"], "estimated", "#F2B01E", "set", "#1A1A1A", "#6B6B66"],
+      paint: { "fill-color": ["match", ["get", "source"], "estimated", "#F2B01E", "set", css("--ink"), css("--ink-2")],
                "fill-opacity": 0.45 } });
     map.addLayer({ id: "buildings-line", type: "line", source: "buildings", layout: { visibility: "none" },
-      paint: { "line-color": "#1A1A1A", "line-width": 0.6 } });
+      paint: { "line-color": css("--ink"), "line-width": 0.6 } });
     map.on("click", "buildings-fill", (e) => { if (!drawing) editHeight(e); });
     map.on("mouseenter", "buildings-fill", () => { if (!drawing) map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", "buildings-fill", () => { if (!drawing) map.getCanvas().style.cursor = ""; });
@@ -80,13 +105,14 @@ function initMap() {
     map.addLayer({ id: "ann-pt", type: "circle", source: "annotations", filter: ["==", "$type", "Point"],
       paint: { "circle-radius": 5, "circle-color": ["get", "hue"], "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } });
     map.addLayer({ id: "study-line", type: "line", source: "study",
-      paint: { "line-color": "#6B6B66", "line-width": 1.2, "line-dasharray": [3, 2] } });
+      paint: { "line-color": css("--ink-2"), "line-width": 1.2, "line-dasharray": [3, 2] } });
     map.addLayer({ id: "site-fill", type: "fill", source: "site", paint: { "fill-color": SITE_RED, "fill-opacity": 0.12 } });
     map.addLayer({ id: "site-line", type: "line", source: "site", paint: { "line-color": SITE_RED, "line-width": 2.5 } });
     map.addLayer({ id: "draft-line", type: "line", source: "draft",
       paint: { "line-color": SITE_RED, "line-width": 2, "line-dasharray": [2, 1] } });
     map.addLayer({ id: "draft-pts", type: "circle", source: "draft", filter: ["==", "$type", "Point"],
       paint: { "circle-radius": 4, "circle-color": "#fff", "circle-stroke-color": SITE_RED, "circle-stroke-width": 2 } });
+    themeMap();
     render();
   });
   map.on("click", (e) => {
@@ -196,6 +222,9 @@ function render() {
   if (!state) return;
   const a = state.appraisal;
   $("version").textContent = `Version ${state.version}`;
+  if ("user" in state) me = state.user;
+  $("account").hidden = !me;
+  $("account-name").textContent = me ? `Signed in as ${me}` : "";
   if (!$("appr-folder").value) $("appr-folder").value = state.default_folder;
   $("appr-current").innerHTML = a ? `${a.name}<small>${a.folder}${a.jurisdiction ? " · " + a.jurisdiction : ""}</small>` : "";
 
@@ -267,7 +296,11 @@ function render() {
   const dspec = specs[$("d-kind").value];
   setOptions($("d-frame"), (dspec && dspec.frames) || state.frames, (v) => v === "four-up" ? "4-up strip" : v[0].toUpperCase() + v.slice(1));
   renderOptions(specs[$("d-kind").value]);
-  $("d-info").innerHTML = a && a.exports.length ? `${a.exports.length} files in exports · <a href="#" id="open-exports">Open folder</a>` : "";
+  const ex = a ? a.exports : [];
+  $("d-info").innerHTML = ex.length ? `${ex.length} files in exports · <a href="#" id="open-exports">Open folder</a> · ` +
+    `<a href="#" id="show-files">${filesShown ? "Hide files" : "Download"}</a>` +
+    (filesShown ? `<ul id="d-files">${ex.map((n) => `<li>${download(n)}</li>`).join("")}</ul>` : "") : "";
+  if ($("show-files")) $("show-files").onclick = (e) => { e.preventDefault(); filesShown = !filesShown; render(); };
   if ($("open-exports")) $("open-exports").onclick = (e) => { e.preventDefault(); run(() => post("/api/open-exports")); };
 
   if (map && map.getSource("site")) {
@@ -314,7 +347,9 @@ function pollAnim() {
     await refresh();
     if (!state.anim.running) {
       clearInterval(animPoller);
-      if (state.anim.error) toast(state.anim.error, true, 9000); else toast(state.anim.message, false, 7000);
+      const made = state.anim.file && state.anim.file.split(/[\/]/).pop();
+      if (state.anim.error) toast(state.anim.error, true, 9000);
+      else toast(made ? `Saved ${download(made)}` : esc(state.anim.message), false, 7000);
     }
   }, 2000);
 }
@@ -387,6 +422,10 @@ function diagramQuery() {
 
 // ------------------------------------------------------------------ wiring
 function wire() {
+  for (const b of document.querySelectorAll("[data-theme-choice]")) b.onclick = () => window.siteTheme.set(b.dataset.themeChoice);
+  document.addEventListener("themechange", () => { markTheme(); themeMap(); });
+  markTheme();
+  $("signout").onclick = (e) => { e.preventDefault(); run(async () => { await post("/api/logout"); location.reload(); }); };
   $("appr-new").onclick = () => run(async () => {
     const name = $("appr-name").value.trim();
     let folder = $("appr-folder").value.trim();
@@ -527,7 +566,7 @@ function wire() {
       const res = await post("/api/export", diagramQuery());
       state = res.state; render();
       const names = Object.values(res.files).map((p) => p.split(/[\\/]/).pop());
-      toast(`Exported ${names.join(", ")}`, false, 7000);
+      toast(`Exported ${names.map(download).join(", ")}`, false, 7000);
     } finally { $("d-export").disabled = false; }
   });
 }

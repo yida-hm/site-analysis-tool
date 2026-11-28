@@ -40,6 +40,16 @@ def naptan_csv(raw):
     return NAPTAN_HEADER + "\n" + "\n".join(rows) + "\n"
 
 
+@pytest.fixture(autouse=True)
+def no_accounts(tmp_path_factory, monkeypatch):
+    """Tests never see or change the accounts on this PC: each starts with none."""
+    from site_analysis import auth
+    monkeypatch.setattr(auth, "USERS_FILE", tmp_path_factory.mktemp("accounts") / "users.json")
+    auth.reset()
+    yield
+    auth.reset()
+
+
 @pytest.fixture
 def appr(tmp_path):
     a = appraisal.Appraisal.create(tmp_path / "Charleston", name="Charleston Academy")
