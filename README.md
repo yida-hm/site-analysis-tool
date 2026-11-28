@@ -11,6 +11,13 @@ A Holmes Miller in-house tool that makes site analysis Diagrams for RIBA Stages 
 
 You need Python 3.12 and Microsoft Edge. Edge prints the PDFs and comes with Windows. HK Grotesk Pro must be installed, as it is on HM machines.
 
+Get the code from GitHub (a private repository: ask its owner to add you), then work in that folder:
+
+```powershell
+git clone https://github.com/yida-hm/site-analysis-tool.git
+cd site-analysis-tool
+```
+
 The Python environment lives outside OneDrive, so OneDrive doesn't try to sync thousands of library files.
 
 ```powershell
